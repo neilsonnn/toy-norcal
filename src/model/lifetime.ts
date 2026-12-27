@@ -236,9 +236,10 @@ export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
     // first, then the walls and remaining supports. Clear rubble in loads.
     const spent=Number.isFinite(fallAt)&&(batch.piles.has(i)||batch.braces.has(i)||batch.uprights.has(i))
     // The sill ring is built in Footings. Interior joists belong to Floors.
-    // Clear the boards with the wall debris, leaving only the ring and stubs.
+    // Strip the decking first, then the exposed joists, then the sill ring.
     const footprint=base&&stage==='Footings'&&!spent&&(batch.joists.has(i)||batch.piles.has(i))
-    const clearAt=spent?.375:tarp?(roof?.25:.5):footprint?1:roof?.625:.75
+    const floorFrame=base&&stage==='Floors'&&batch.joists.has(i)
+    const clearAt=spent?.375:tarp?(roof?.25:.5):footprint?1:floorFrame?.875:roof?.625:.75
     const piece={room,start,end,stage,born,lost,fallAt,overhead,roof,base,footprint,clearAt,tarp,roofTarp,patchAt:2,patchOffset:undefined as P|undefined,
       covered:roofTarp&&random(plan.seed,'rain')()<.62,painted,rot}
     start=end

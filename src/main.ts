@@ -58,7 +58,9 @@ function show(index:number,selected=false){
 function tick(now:number){
   if(!document.hidden){
     const {plan}=reel[current]
-    if(last)elapsed+=Math.min((now-last)/1000,.1)
+    // Keep both exposed framing steps visible even on a slow frame.
+    const frameLimit=elapsed>=plan.clearAt ? plan.clearSeconds/8 : .1
+    if(last)elapsed+=Math.min((now-last)/1000,frameLimit)
     last=now
     if(elapsed>=plan.duration)show((current+1)%reel.length)
     else engine!.seekAge(plan,elapsed)
