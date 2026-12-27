@@ -1,0 +1,47 @@
+import {
+  AdditiveBlending, InstancedBufferGeometry, Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector3, type Matrix4, type Object3D,
+} from 'three/webgpu'
+import {
+  cameraProjectionMatrix, float, instanceIndex, modelViewMatrix, positionGeometry, uv, varying, vec3, vec4,
+} from 'three/tsl'
+import type { SiteClock } from './groundcover'
+import { windPhase } from './materials'
+
+// A single draw of wisps carried away from the chimney. Each keeps the
+// wind phase at its release and spreads as it rises above the roof.
+export function chimneySmoke(flue: Mesh, placement: Matrix4, time: SiteClock) {
+  const tip = new Vector3(0, flue.geometry.boundingBox!.max.y - 0.015, 0).applyMatrix4(placement)
+  return smokeAt(flue, tip, time)
+}
+
+export function smokeAt(flue: Object3D, tip: Vector3, time: SiteClock) {
+  const quad = new PlaneGeometry()
+  const geometry = new InstancedBufferGeometry()
+  geometry.setIndex(quad.index)
+  geometry.setAttribute('position', quad.attributes.position)
+  geometry.setAttribute('uv', quad.attributes.uv)
+  geometry.instanceCount = 28
+  const material = new MeshBasicNodeMaterial({
+    color: 0xffffff, blending: AdditiveBlending, premultipliedAlpha: true, transparent: true, depthWrite: false,
+  })
+  const clock = float(time)
+  const t = float(instanceIndex).div(geometry.instanceCount).add(clock.div(2.85)).fract()
+  const phase = windPhase(vec3(tip), clock.sub(t.mul(2.85)))
+  const drift = t.mul(t).mul(1.58).add(t.mul(2.55))
+  const offset = vec3(
+    drift.mul(-0.34).add(phase.sin().mul(t).mul(0.39)),
+    t.mul(phase.mul(1.42).sin().mul(0.31).add(1.16)),
+    drift.add(phase.cos().mul(t).mul(0.36)),
+  )
+  const diameter = t.mul(phase.mul(2.4).cos().mul(0.34).add(1.64)).add(0.4)
+  const center = modelViewMatrix.mul(vec4(offset, 1))
+  material.vertexNode = cameraProjectionMatrix.mul(center.add(vec4(positionGeometry.xy.mul(diameter), 0, 0)))
+  // A connected white core at the flue that breaks up as it travels.
+  const density = varying(t.smoothstep(0, 0.032).mul(t.oneMinus().pow(1.42)).mul(0.155))
+  material.opacityNode = uv().sub(0.5).length().smoothstep(0.09, 0.5).oneMinus().mul(density)
+  const smoke = new Mesh(geometry, material)
+  smoke.position.copy(tip)
+  smoke.frustumCulled = false
+  flue.add(smoke)
+  return () => { geometry.dispose(); quad.dispose(); material.dispose(); smoke.removeFromParent() }
+}
