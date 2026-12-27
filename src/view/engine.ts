@@ -275,9 +275,9 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
           const k=ids.get(s.id)!,room=rooms[k]
           const band=room.fall?fallBand(room.fall,s.p[0],s.p[2]):Infinity
           const fallen=room.fall&&band<room.fall.extent&&room.step>=band+2
-          if(room.built<buildAt.Footings||frame.removal>=(fallen?.375:.875))return []
+          if(room.built<buildAt.Footings||frame.removal>=1)return []
           const p=fixtures[k](room,s.p,true)
-          if(fallen||frame.removal>=.5)p[1]-=Math.max(0,s.size[1]-.16)
+          if(fallen||frame.removal>=.5)p[1]=b.layout.ground(p[0],p[2])-Math.max(.05,s.size[1]-.14)
           return [{...s,p}]
         }))
         ornaments.update([],b.props.flatMap(s=>{

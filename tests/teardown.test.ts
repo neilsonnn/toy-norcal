@@ -18,9 +18,11 @@ it('drops the roof while the walls are still up, then lands the frame before cle
     function seek(step:number){
       apply(stateAt(plan,plan.clearAt+plan.clearSeconds*step/8))
       const drawn=new Set(g.index!.array.subarray(0,g.drawRange.count))
-      let roof=0,wall=0,cladding=0,top=0
+      let roof=0,wall=0,cladding=0,top=0,rim=0,other=0
       for(const [j,p] of pieces.entries()){
         if(!drawn.has(p.start))continue
+        if(p.stage==='Footings'&&batch.joists.has(j))rim++
+        else if(p.stage!=='Footings'||!batch.piles.has(j))other++
         if(batch.plates.has(j))expect(p.roof).toBe(true)
         if(p.stage==='Cladding')cladding++
         for(let i=p.start*3;i<p.end*3;i+=3){
@@ -30,7 +32,7 @@ it('drops the roof while the walls are still up, then lands the frame before cle
           else if(p.stage==='Structure'||p.stage==='Cladding')wall=Math.max(wall,h)
         }
       }
-      return {roof,wall,cladding,top}
+      return {roof,wall,cladding,top,rim,other}
     }
     const start=seek(0),bend=seek(1),impact=seek(2),fall=seek(3),pile=seek(4)
     expect(impact.cladding,d.name).toBe(start.cladding)
@@ -45,6 +47,12 @@ it('drops the roof while the walls are still up, then lands the frame before cle
       expect(fall.wall,d.name).toBeLessThan(impact.wall)
     }
     expect(pile.top,d.name).toBeLessThan(.9)
+    for(const beat of [6,7]){
+      const outline=seek(beat)
+      expect(outline.other,d.name).toBe(0)
+      expect(outline.rim,d.name).toBeGreaterThanOrEqual(3)
+      expect(outline.top,d.name).toBeLessThan(.4)
+    }
     expect(seek(8).top).toBe(0)
     expect(seek(1)).toEqual(bend)
     g.dispose()

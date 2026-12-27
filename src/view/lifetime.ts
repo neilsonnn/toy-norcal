@@ -18,9 +18,27 @@ function fallenStock(b:Building,batch:Batch,parts:Piece[],plan:Plan){
   const q=new Quaternion(),spin=new Quaternion(),tip=new Quaternion()
   const a=new Vector3(),ab=new Vector3(),ac=new Vector3(),face=new Vector3()
   const mid=new Vector3(),axis=new Vector3()
-  for(const p of parts){
+  for(const [index,p] of parts.entries()){
     if(p.tarp||p.roofTarp)continue
     if(!Number.isFinite(p.fallAt)&&(!plan.clearSeconds||p.lost<=1))continue
+    if(p.footprint){
+      // Keep every sill end on its original plan. Bed the ring in the grade
+      // instead of turning its beams into loose debris. Bury surviving posts
+      // as rigid pieces, leaving just their heads above the ring.
+      const frame=b.layout.frames.get(plan.rooms[p.room].id)!
+      const post=batch.piles.has(index)
+      let low=Infinity,high=-Infinity
+      for(let i=p.start*3;i<p.end*3;i+=3){
+        const x=xyz[i],y=xyz[i+1],z=xyz[i+2],grade=b.layout.ground(x,z)
+        const h=post?y-grade:frame.toLocal([x,y,z])[1]
+        low=Math.min(low,h)
+        high=Math.max(high,h)
+        points[i+1]=grade+h
+      }
+      const offset=post?.26-high:.005-low
+      for(let i=p.start*3+1;i<p.end*3;i+=3)points[i]+=offset
+      continue
+    }
     const fall=plan.rooms[p.room].direction
     const noise=random(plan.seed,'fall/'+p.start)
     mid.set(0,0,0)
