@@ -46,12 +46,13 @@ export function undergrowth(group: Group, plants: GroundPlant[], assets: SiteAss
     const sizes = Float32Array.from(instances, plant => plant.size)
     g.setAttribute('plantSize', new InstancedBufferAttribute(sizes, 1))
     const material = new MeshStandardNodeMaterial({
-      side: DoubleSide, roughness: 0.89, alphaTest: name === 'fern' ? 0.36 : 0.46,
+      fog: false, side: DoubleSide, roughness: 0.89, alphaTest: name === 'fern' ? 0.36 : 0.46,
     })
     const texel = texture(name === 'fern' ? assets.fern : assets.grass)
     const gray = texel.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).mul(0.68).add(0.042)
-    const leaves=vec3(gray).mul(palette?.foliage??vec3(1))
+    const leaves=vec3(gray).mul(palette?.foliage??vec3(1)).mul(name==='fern' ? .56 : 1)
     material.colorNode = vec4(leaves, texel.a)
+    if(palette)material.emissiveNode = leaves.mul(palette.groundFill)
     material.castShadowNode = vec4(0, 0, 0, texel.a)
     const tip = attribute('tip', 'float')
     const front = windPhase(positionLocal, float(time))

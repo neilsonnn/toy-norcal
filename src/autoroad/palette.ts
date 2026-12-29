@@ -6,6 +6,6 @@ export function makePalette(){
   // A little more red in both bark and cut stock, at the same luminance.
   const redwood=mix(vec3(1),vec3(.752,.514,.438),float(amount))
   const foliage=mix(vec3(1),vec3(.82,1.055,.711),float(amount))
-  return {amount,redwood,foliage}
+  return {amount,redwood,foliage,groundFill:uniform(.22)}
 }
 export type Palette=ReturnType<typeof makePalette>

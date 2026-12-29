@@ -42,6 +42,7 @@ function cutTrunk(){
 export function stumps(group:Group,palette?:Palette){
   const transform=new Object3D()
   const geometry=cutTrunk(),material=propMaterial(false,undefined,undefined,palette)
+  material.fog=false
   // Preserve the cut angle. Only the root moves when the grade changes.
   const roots:number[]=[]
   let slopeX=0,slopeZ=0

@@ -5,21 +5,37 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f7f7f5">
   <link rel="icon" href="./mark.svg">
-  <title>NorCal</title>
+  <title>Handmade Utopia — NorCal</title>
   <link rel="stylesheet" href="/src/film.css">
 </head>
 <body>
   <main>
-    <canvas aria-label="NorCal. Hand-built houses rise and decay in the same forest clearing."></canvas>
+    <canvas aria-label="Handmade Utopia. Back-to-the-Land Architecture in Northern California. David Jacob Kramer and Michael Schmelling. Hand-built houses rise and decay in the same forest clearing."></canvas>
     <p role="status">Loading…</p>
   </main>
   <section id="paper" popover aria-label="Settings">
-    <label class="global-speed">Global speed <input name="simulationSpeed" aria-label="Global speed" type="range" min="0" max="4" step="0.05" value="1"><output></output></label>
+    <label class="global-speed">Global speed <input name="simulationSpeed" aria-label="Global speed" type="range" min="0" max="4" step="0.05" value="1.5"><output></output></label>
+    <div class="options"><button type="button" id="resetCamera">Reset camera</button><a id="switchLayout" href="?layout=film">Autoplay film ↗</a></div>
+    <a id="phasesLink" href="?layout=grid&amp;phases=1">Three phases ↗</a>
+    <a id="gridLink" href="?layout=grid">Four views ↗</a>
+    <div id="coverFormat" role="group" aria-label="Cover format">
+      <span>Cover</span>
+      <button type="button" data-format="book">Portrait</button>
+      <button type="button" data-format="square">Square</button>
+      <button type="button" data-format="wide">Wide</button>
+    </div>
+    <button type="button" id="trees" aria-pressed="true">Trees <span>On</span></button>
+    <button type="button" id="wireframe" aria-pressed="false">Wireframe <span>Off</span></button>
+    <button type="button" id="clay" aria-pressed="false">Clay View <span>Off</span></button>
+    <button type="button" id="definitions" aria-pressed="true">Building volumes <span>On</span></button>
+    <button type="button" id="intersections" aria-pressed="true">Roof intersections <span>On</span></button>
     <div class="swatches" role="group" aria-label="Paper presets">
       <button type="button" data-paper="white">White</button>
       <button type="button" data-paper="gray">Gray</button>
       <button type="button" data-paper="dark">Charcoal</button>
+      <button type="button" data-paper="cover">Cover</button>
     </div>
+    <div id="finishes">
     <label>Background <input type="color" aria-label="Background color"><output id="hex"></output></label>
     <label>Sun <input name="sun" type="range" min="0" max="200"><output></output></label>
     <label>Fill <input name="fill" type="range" min="0" max="100"><output></output></label>
@@ -29,6 +45,7 @@
       <button type="button" data-light="off">Off</button>
       <button type="button" data-light="ao" title="Ambient occlusion">AO</button>
       <button type="button" data-light="gi" title="Global illumination">GI</button>
+    </div>
     </div>
     <div class="effect">
       <button id="terrain" type="button" aria-pressed="true" aria-controls="slope">Terrain <span>On</span></button>
@@ -71,7 +88,7 @@
           <circle cx="12" cy="12" r="3.5"/>
         </svg>
       </button>
-      <button id="orbit" type="button" aria-label="Camera orbit" aria-pressed="false" title="Start camera orbit">
+      <button id="orbit" type="button" aria-label="Camera orbit" aria-pressed="false">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="2.45" fill="currentColor" stroke="none"/>
           <g transform="rotate(-25 12 12)">

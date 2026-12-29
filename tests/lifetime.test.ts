@@ -30,6 +30,20 @@ describe('Cabin lifetime',()=>{
     }
   })
 
+  it('keeps a fixed film duration and a linear clock through occupation and failure',()=>{
+    for(const d of library){
+      const plan=lifePlan(d,timing.buildSeconds,timing.clearSeconds,'mixed')
+      expect(plan.duration).toBeCloseTo(3.25)
+      expect(plan.livedEnd-plan.buildSeconds).toBeCloseTo(.75)
+      const before=stateAt(plan,plan.livedEnd-.2)
+      const during=stateAt(plan,plan.livedEnd)
+      const after=stateAt(plan,plan.livedEnd+.2)
+      during.rooms.forEach((r,i)=>{
+        expect(r.age-before.rooms[i].age).toBeCloseTo(after.rooms[i].age-r.age,9)
+      })
+    }
+  })
+
   it('runs directly into the standing ruin while the woods return',()=>{
     for(const d of library){
       const plan=lifePlan(d),end=stateAt(plan,plan.duration)
@@ -104,8 +118,8 @@ describe('Cabin lifetime',()=>{
         expect(room.start,d.name).toBeLessThan(prev.end)
         expect(room.end,d.name).toBeGreaterThan(prev.end)
       }
-      expect(plan.duration,d.name).toBeLessThanOrEqual(3)
-      expect(lifePlan(fresh,5).duration,d.name).toBeLessThanOrEqual(3)
+      expect(plan.duration,d.name).toBeCloseTo(2.85)
+      expect(lifePlan(fresh,5).duration,d.name).toBeCloseTo(4.05)
       expect(fresh.parts.every(p=>!p.loss&&!p.gaps&&!p.sag&&p.wear<=.1),d.name).toBe(true)
       expect(plan.rooms.map(r=>r.id)).toEqual(b.layout.active.map(f=>f.region.id))
       expect(b.solid.count,d.name).toBeGreaterThan(0)
@@ -188,13 +202,21 @@ describe('Cabin lifetime',()=>{
     expect(built.sag).toBeGreaterThan(0)
     expect(last.sag).toBeGreaterThan(built.sag)
     const pose=(wear:number)=>{
-      const k=timing.acceleration
-      const age=(Math.sqrt((1-k)**2+4*k*wear)-(1-k))/(2*k)
+      let low=0,high=1
+      for(let j=0;j<36;j++){
+        const mid=(low+high)/2
+        if(weather(mid)<wear)low=mid
+        else high=mid
+      }
+      const age=(low+high)/2
       const {corners,sag,settle}=at(r.end+age/r.speed)
       return {corners,sag,settle}
     }
-    expect(pose(.061)).toEqual(pose(.119))
-    expect(pose(.121)).toEqual(pose(.169))
+    expect(pose(.061)).toEqual(pose(.079))
+    const jumps=plan.slips.map(beat=>pose(beat[0]+1e-6).settle-pose(beat[0]-1e-6).settle)
+    expect(jumps[0]).toBeGreaterThan(0)
+    expect(jumps[1]).toBeGreaterThan(jumps[0])
+    expect(jumps[2]).toBeGreaterThan(jumps[1])
     expect(pose(.211)).toEqual(pose(.258))
     const b=generate(restored(d),true)
     const losses=schedule(b.solid,b,plan,false).filter((p,i)=>
@@ -268,13 +290,13 @@ describe('Cabin lifetime',()=>{
       expect(lived.decay).toBeCloseTo(weather(timing.maintenance),8)
       expect(lived.decay).toBeGreaterThan(.5)
       expect(lived.sag).toBeGreaterThan(at(0).sag+.05)
-      expect(lived.decay-at(.65).decay).toBeCloseTo(at(.67).decay-lived.decay,3)
+      expect(lived.decay-at(.859).decay).toBeCloseTo(at(.861).decay-lived.decay,3)
       expect(end.decay).toBeCloseTo(1,8)
       const panes=glass.filter(p=>p.room===i)
       expect(panes.length).toBeGreaterThan(0)
       expect(panes.every(p=>present(p,lived))).toBe(true)
-      expect(panes.every(p=>present(p,at(.83)))).toBe(true)
-      expect(panes.some(p=>present(p,at(.88)))).toBe(false)
+      expect(panes.every(p=>present(p,at(.90)))).toBe(true)
+      expect(panes.some(p=>present(p,at(.93)))).toBe(false)
       expect(at(.83).sag).toBeLessThan(end.sag*.5)
       expect(panes.some(p=>present(p,end))).toBe(false)
       let prior=0
@@ -367,7 +389,7 @@ describe('Cabin lifetime',()=>{
     if(!Array.isArray(mesh.material))mesh.material.dispose()
   })
 
-  it.each([library[0],library[1],library[5],library[11]])('strips casing paint and rewinds the actual buffers for $name',design=>{
+  it.each([library[0],library[1],library[5],library[11]])('keeps casing bare and rewinds the actual buffers for $name',design=>{
     const d=restored(design),plan=lifePlan(d),b=generate(d,true)
     for(const batch of [b.solid,b.panes]){
       const original=batch.position.slice(),finish=batch.surface.slice()
@@ -386,7 +408,8 @@ describe('Cabin lifetime',()=>{
       else{
         const stock=schedule(batch,b,plan,false)
         const painted=stock.filter(p=>p.painted)
-        expect(painted.some(p=>color[p.start*3]>.45)).toBe(true)
+        expect(painted.length).toBeGreaterThan(0)
+        expect(painted.every(p=>color[p.start*3]<.3)).toBe(true)
         const left=painted.filter(p=>present(p,finishState.rooms[p.room]))
         expect(left.every(p=>_surface.array[p.start*3]<.3)).toBe(true)
       }

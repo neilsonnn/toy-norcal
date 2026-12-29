@@ -52,7 +52,7 @@ function prepare(doc:Design,resources:Resources){
     geometry.setAttribute('normal',nor)
     geometry.setAttribute('_surface',new BufferAttribute(batch.surface,3))
     if(pane)geometry.setAttribute('_glass',new BufferAttribute(new Float32Array(batch.count).fill(1),1))
-    if(!pane)setFinish(geometry,batch,doc.seed)
+    if(!pane)setFinish(geometry,batch)
     const m=new Mesh(geometry,pane?glass:timber)
     m.castShadow=!pane
     m.receiveShadow=true

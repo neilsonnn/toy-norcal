@@ -32,6 +32,9 @@ export const dilapidated=(r:Pick<Region,'loss'|'gaps'>)=>r.loss>=.12||r.gaps>=.1
  * Every part and stage has a contiguous draw range. No Three object per board. */
 export class Batch {
   count=0
+  // Bits name the three outside edges opposite a, b and c. Fan spokes
+  // are render-only and must never show in the construction drawing.
+  edgeMask:Uint8Array
   position:Float32Array
   normal:Float32Array
   surface:Float32Array
@@ -84,19 +87,23 @@ export class Batch {
   }
   endPiece(){if(this.count&&this.ends.at(-1)!==this.count)this.ends.push(this.count)}
   constructor(size=4096) {
+    this.edgeMask=new Uint8Array(Math.ceil(size/3))
     this.position=new Float32Array(size*3)
     this.normal=new Float32Array(size*3)
     this.surface=new Float32Array(size*3)
   }
   reserve(n:number) {
     if(n<=this.position.length) return
+    const masks=new Uint8Array(this.edgeMask.length*2)
+    masks.set(this.edgeMask)
+    this.edgeMask=masks
     for(const key of ['position','normal','surface'] as const){
       const a=new Float32Array(this[key].length*2)
       a.set(this[key])
       this[key]=a
     }
   }
-  triangle(id:string,stage:Stage,a:P,b:P,c:P,s:Surface,k:number) {
+  triangle(id:string,stage:Stage,a:P,b:P,c:P,s:Surface,k:number,edges=7) {
     const ba=sub(b,a), ca=sub(c,a), n=cross(ba,ca)
     const len2=dot(n,n)
     if(len2<1e-14) return
@@ -108,6 +115,7 @@ export class Batch {
       range={id,stage,start:this.count,count:0}
       this.ranges.push(range)
     }
+    this.edgeMask[this.count/3]=edges
     range.count+=3
     const p=this.position,h=this.normal,u=this.surface
     for(let i=0;i<3;i++){
@@ -119,6 +127,7 @@ export class Batch {
   }
   finish(){
     this.endPiece()
+    this.edgeMask=this.edgeMask.subarray(0,this.count/3)
     this.position=this.position.subarray(0,this.count*3)
     this.normal=this.normal.subarray(0,this.count*3)
     this.surface=this.surface.subarray(0,this.count*3)
@@ -203,7 +212,7 @@ export class Carpenter {
     let b=this.world(path[1])
     for(let i=2;i<path.length;i++) {
       const c=this.world(path[i])
-      batch.triangle(this.r.id,this.stage,a,b,c,s,k)
+      batch.triangle(this.r.id,this.stage,a,b,c,s,k,1|(i===path.length-1?2:0)|(i===2?4:0))
       b=c
     }
   }
@@ -212,15 +221,8 @@ export class Carpenter {
   }
   casing(painted:boolean,emit:()=>void){
     if(!painted){emit();this.out.solid.endPiece();return}
-    const batch=this.out.solid,start=batch.count
-    batch.mark('painted',emit)
-    // Prepared timelapse stock retains the timber underneath the paint.
-    if(this.timelapse)return
-    const coat=clamp(1-.37*this.r.wear-1.54*this.r.loss-.6*this.r.gaps)
-    for(let i=start*3;i<batch.count*3;i+=3){
-      batch.surface[i]=lerp(batch.surface[i],.76,coat)
-      batch.surface[i+2]=lerp(batch.surface[i+2],.77,coat)
-    }
+    // Keep the casing tag for repair scheduling, but leave the wood bare.
+    this.out.solid.mark('painted',emit)
   }
   /** A two-sided sheet. Clip each fold like any other stock and keep the
    * whole sheet together so it arrives in a single step. */
@@ -229,9 +231,9 @@ export class Carpenter {
     this.out.solid.mark(tag,()=>{
       for(let i=1;i<rows.length;i++)for(let j=1;j<rows[i].length;j++){
         const a=rows[i-1][j-1],b=rows[i][j-1],c=rows[i][j],d=rows[i-1][j]
+        if(!cuts.length){this.face([a,b,c,d],surface);continue}
         for(const tri of [[a,b,c],[a,c,d]]){
-          if(!cuts.length)this.face(tri,surface)
-          else for(const part of subtractStock([tri],bounds(tri),cuts,false))for(const face of part)this.face(face,surface)
+          for(const part of subtractStock([tri],bounds(tri),cuts,false))for(const face of part)this.face(face,surface)
         }
       }
     })

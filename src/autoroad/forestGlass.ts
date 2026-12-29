@@ -1,9 +1,9 @@
 import {
-  Color, CubeCamera, CubeTexture, DirectionalLight, ImageLoader, Mesh, Scene, SRGBColorSpace, WebGLCubeRenderTarget,
+  type Color, CubeCamera, CubeTexture, DirectionalLight, HemisphereLight, PointLight, ImageLoader, Mesh, Scene, SRGBColorSpace, WebGLCubeRenderTarget,
   Vector2, type BufferGeometry, type Group, type Node, type OrthographicCamera, type WebGPURenderer,
 } from 'three/webgpu'
 import { attribute, cubeTexture, float, positionWorld, reflectVector, vec3 } from 'three/tsl'
-import { sunDirection, type Placement } from './layout'
+import type { Placement } from './layout'
 import forestUrl from './forest-cube.png'
 
 // One packed assembly can contain a wooden frame and multiple panes.
@@ -81,18 +81,24 @@ export function reflectionFaceSize(camera: OrthographicCamera, bufferHeight: num
 
 // Only the windows see this scene. Use the gallery's tree batches so both
 // groves share the leaf atlases, branch shader, clock and wind uniforms.
-export function makeGlassProbe(house: Group, landscape: (trees: Placement[]) => Group, maxFace = 4096) {
+export function makeGlassProbe(house: Group, landscape: (trees: Placement[]) => Group,
+  lights: {sun: DirectionalLight; fill: HemisphereLight; stove: PointLight; background: Color}, maxFace = 4096) {
   const target = new WebGLCubeRenderTarget(1, { generateMipmaps: false })
   const buffer = new Vector2()
   const probe = new CubeCamera(0.1, 60, target)
   const woods = new Scene()
-  const skyColor = new Color(0xf0f0f0)
-  woods.background = skyColor
-  const sun = new DirectionalLight(0xffffff, 2 * Math.PI)
-  sun.position.set(...sunDirection)
-  woods.add(sun)
+  woods.background = lights.background
+  // Separate light objects keep the main scene intact. Never copy the
+  // sun's shadow settings into the six faces of the reflection probe.
+  const sun = new DirectionalLight()
+  const fill = new HemisphereLight()
+  const stove = new PointLight()
+  woods.add(sun, sun.target, fill, stove)
   const sectors = reflectedGrove().map(landscape)
   woods.add(...sectors)
+  woods.traverse(child => {
+    if (child instanceof Mesh) child.castShadow = child.receiveShadow = false
+  })
 
   function capture(renderer: WebGPURenderer, camera: OrthographicCamera) {
     const size = Math.min(maxFace, reflectionFaceSize(camera, renderer.getDrawingBufferSize(buffer).height))
@@ -102,6 +108,18 @@ export function makeGlassProbe(house: Group, landscape: (trees: Placement[]) => 
       // RenderTarget.setSize only updates the outer image array.
       for (const face of target.texture.images) face.width = face.height = size
     }
+    sun.color.copy(lights.sun.color)
+    sun.intensity = lights.sun.intensity
+    sun.position.subVectors(lights.sun.position, lights.sun.target.position)
+    fill.color.copy(lights.fill.color)
+    fill.groundColor.copy(lights.fill.groundColor)
+    fill.intensity = lights.fill.intensity
+    fill.position.copy(lights.fill.position)
+    stove.color.copy(lights.stove.color)
+    stove.intensity = lights.stove.intensity
+    stove.distance = lights.stove.distance
+    stove.decay = lights.stove.decay
+    lights.stove.getWorldPosition(stove.position)
     for (const sector of sectors) sector.rotation.copy(house.rotation)
     probe.update(renderer, woods)
   }
@@ -111,7 +129,10 @@ export function makeGlassProbe(house: Group, landscape: (trees: Placement[]) => 
     })
     target.dispose()
   }
-  return { reflection: forestReflection(target.texture), sky: target.texture, skyColor, capture, dispose }
+  function trees(visible:boolean){
+    for(const sector of sectors)sector.visible=visible
+  }
+  return { reflection: forestReflection(target.texture), sky: target.texture, capture, trees, dispose }
 }
 
 // Calvino's ForestSkybox is a horizontal cross. Decode the single source

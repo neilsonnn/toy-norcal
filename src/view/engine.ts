@@ -8,6 +8,8 @@ import {terrainPose,rollingGrade,type TerrainSettings} from '../model/terrain'
 import {adaptiveStairs} from './stairs'
 import {makePalette} from '../autoroad/palette'
 import {decayDarkening,setFinish} from './finish'
+import {masthead} from './masthead'
+import {makeBreakdown} from './breakdown'
 import {makeGI,type LightingMode} from './gi'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { loadKit, loadModels } from '../autoroad/catalog'
@@ -23,7 +25,7 @@ import { type Building, generate } from '../model/generate'
 import {buildAt,restored,stateAt,type LifeState,type Plan} from '../model/lifetime'
 import {agingMesh} from './lifetime'
 import {displaced,fallBand,supportField} from '../model/settlement'
-import { stages } from '../model/joinery'
+import { stages, type Rock } from '../model/joinery'
 import type {sharedSite} from '../model/sharedSite'
 import { siteField } from '../model/siteField'
 import { clamp,rad,random,type P } from '../model/math'
@@ -52,7 +54,18 @@ export type Player={
   view:(a:number,e:number)=>void
   refresh:()=>void
 }
-export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(id:string)=>void=()=>{},orbit:()=>void=()=>{}) {
+// A single controller on the grid accepts gestures from every panel.
+// Only the first canvas owns the orthographic projection and framing.
+export function gridCamera(primary:HTMLCanvasElement){
+  const camera=new OrthographicCamera(-1,1,1,-1,.08,500)
+  const controls=new OrbitControls(camera,primary.parentElement!)
+  return {primary,camera,controls,updatedAt:-1}
+}
+export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(id:string)=>void=()=>{},orbit:()=>void=()=>{},stacked=false,comparison?:'cover'|'ao'|'volumes'|'normal'|'phase'|'frame',rig?:ReturnType<typeof gridCamera>) {
+  const volumeView=comparison==='volumes'
+  const frameOnly=comparison==='frame'
+  const phaseView=frameOnly||comparison==='phase'
+  const technical=volumeView||comparison==='ao'
   const mobile=matchMedia('(pointer: coarse), (max-width: 700px)').matches
   const renderer=new WebGPURenderer({canvas,alpha:true,antialias:true,powerPreference:'high-performance'})
   const forestTime=uniform(0),palette=makePalette()
@@ -62,10 +75,17 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   canvas.dataset.backend=backend
   const scene=new Scene()
   const background=new Color(paper)
-  scene.background=background
+  const clearPanel=!!comparison&&!phaseView&&comparison!=='cover'
+  scene.background=clearPanel?null:background
+  if(clearPanel)renderer.setClearColor(0,0)
   // The ramp follows the deformed geometry in world space. Only the main
   // scene receives it, so reflected trees aren't tinted a second time.
   const paperColor=uniform(background)
+  const title=phaseView||clearPanel?undefined:masthead(paperColor)
+  if(title){
+    title.mesh.visible=false
+    scene.add(title.mesh)
+  }
   const ramp=uniform(new Vector4())
   const fadeAt=(y:Node)=>mix(ramp.z,ramp.w,y.sub(ramp.x).mul(ramp.y).saturate())
   const fade=fadeAt(positionWorld.y)
@@ -73,18 +93,21 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   // A transparent top must not introduce any paper into the darkening.
   const paperWeight=positionWorld.y.sub(ramp.x).mul(ramp.y).saturate().mul(ramp.w)
   scene.fogNode=fog(paperColor.mul(paperWeight.div(fade.max(.00001))),fade)
-  const camera=new OrthographicCamera(-1,1,1,-1,0.08,500)
+  const primary=!rig||canvas===rig.primary
+  const camera=rig?.camera??new OrthographicCamera(-1,1,1,-1,0.08,500)
+  let cover=false,wireframe=false,clay=false
+  let format='wide'
+  let breakdown:ReturnType<typeof makeBreakdown>|undefined
   let indirect:ReturnType<typeof makeGI>|undefined,lightMode:LightingMode='ao'
-  const controls=new OrbitControls(camera,canvas)
+  const controls=rig?.controls??new OrbitControls(camera,canvas)
   controls.enableDamping=true
   controls.dampingFactor=0.16
   controls.minPolarAngle=0.001
   controls.maxPolarAngle=Math.PI*0.498
   controls.screenSpacePanning=true
   controls.zoomToCursor=true
-  const defaultShadow=.55
   const plane=new PlaneGeometry(640,640).rotateX(-Math.PI/2)
-  const floor=new Mesh(plane,new ShadowNodeMaterial({opacity:defaultShadow,fog:false}))
+  const floor=new Mesh(plane,new ShadowNodeMaterial({fog:false}))
   floor.matrixAutoUpdate=false
   floor.receiveShadow=true
   floor.renderOrder=-1
@@ -98,9 +121,9 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   floor.add(grade)
   const sun=new DirectionalLight(0xffffff,2*Math.PI)
   sun.castShadow=true
-  const px=mobile?3072:5120
+  const px=volumeView||phaseView?(mobile?1024:1536):stacked?(mobile?1536:2560):mobile?3072:5120
   sun.shadow.mapSize.set(px,px)
-  renderer.shadowMap.enabled=true
+  renderer.shadowMap.enabled=!volumeView
   renderer.shadowMap.type=BasicShadowMap
   const sc=sun.shadow.camera
   sc.near=0.1
@@ -108,6 +131,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   scene.add(sun,sun.target)
   const house=new Group()
   scene.add(house)
+  floor.material.visible=!volumeView
   const grove=(p:Placement[])=>{
     const group=landscape(p,models,materials,0)
     // The trees in the reflection and the editor start fully grown.
@@ -117,13 +141,24 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     }
     return group
   }
-  const probe=makeGlassProbe(house,grove,mobile?1088:1792)
-  const solidMaterial=propMaterial(false,undefined,undefined,palette),paneMaterial=propMaterial(false,undefined,probe.reflection)
   const ember=uniform(0)
   const stoveLight=new PointLight(0xff772d,0,3.2,1.82)
   let stovePower=1
   const skyTint=0xfff5ec,groundTint=0xe3c2a5
   const windowLight=new HemisphereLight(skyTint,groundTint,0)
+  const probe=technical||frameOnly?undefined:makeGlassProbe(house,grove,{sun,fill:windowLight,stove:stoveLight,background},phaseView?(mobile?192:320):stacked?(mobile?512:896):mobile?1088:1792)
+  const glassTransmission=uniform(.36)
+  const solidMaterial=propMaterial(false,undefined,undefined,palette)
+  const paneMaterial=propMaterial(false,undefined,probe?.reflection,undefined,glassTransmission)
+  const looseMaterial=solidMaterial.clone()
+  looseMaterial.fog=false
+  // Preserve the grain of fallen stock through the black height fade
+  // and ink curve. Keep shaded faces dark by lifting reflected light only.
+  const woodLift=uniform(0)
+  const surface=attribute('_surface','vec3')
+  const timber=surface.y.lessThan(.01).and(surface.z.greaterThan(.75)).and(attribute('_finish','float').equal(0))
+  const lowWood=positionWorld.y.smoothstep(.2,1.35).oneMinus().mul(woodLift)
+  solidMaterial.colorNode=vec3(solidMaterial.colorNode!).mul(timber.select(lowWood.add(1),float(1)))
   const hot=attribute('_finish','float').equal(5).select(float(ember),0)
   solidMaterial.emissiveNode=vec3(3.5,.45,.02).mul(hot)
   const terrain=rollingGrade(),slope=uniform(new Vector2())
@@ -145,10 +180,11 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   let common:ReturnType<typeof sharedSite>|undefined
   let cabin=0
   let field:ReturnType<typeof siteField>|undefined
+  let showTrees=true
   let yard:ReturnType<typeof installer.plant>|undefined
   const stock=installer.objects(),ornaments=installer.objects()
   const chimney=new Group()
-  const smoke=smokeAt(chimney,new Vector3(),materials.elapsed,fadeAt)
+  const disposeSmoke=technical?undefined:smokeAt(chimney,new Vector3(),materials.elapsed)
   house.add(stock.group,ornaments.group,chimney)
   let solid:Mesh|undefined,panes:Mesh|undefined
   let stairs:ReturnType<typeof adaptiveStairs>|undefined
@@ -160,7 +196,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   let userView=false,userAction=false,adjusting=false
   let framingData:ReturnType<typeof framing>|undefined
   let baseZoom=0,dirty=2,raf=0,last=performance.now(),lastProbe=-Infinity
-  let playing=true,sleeping=false,green=true,orbitRate=0,simulationSpeed=1
+  let playing=true,sleeping=false,green=true,orbitRate=0,simulationSpeed=1.5
   const vertical=new Vector3(0,1,0)
   let thumb:((canvas:HTMLCanvasElement)=>void)|undefined
   let clearTint:(()=>void)|undefined
@@ -186,15 +222,21 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(!adjusting&&userAction&&!userView){userView=true;orbit()}
     draw()
   })
+  const bookView=()=>format!=='wide'&&cover
   const resize=()=>{
     const w=Math.max(canvas.clientWidth,1),h=Math.max(canvas.clientHeight,1)
     if(renderer.getPixelRatio()!==devicePixelRatio)renderer.setPixelRatio(devicePixelRatio)
     if(canvas.width!==Math.floor(w*devicePixelRatio)||canvas.height!==Math.floor(h*devicePixelRatio))renderer.setSize(w,h,false)
+    title?.resize(w,h,format)
+    if(!primary){draw();return}
+    if(rig)controls.rotateSpeed=canvas.parentElement!.clientHeight/h
     camera.left=-w/2;camera.right=w/2;camera.top=h/2;camera.bottom=-h/2
     if(framingData) {
       const ratio=baseZoom?camera.zoom/baseZoom:1
       const fitWidth=w/framingData.width,fitHeight=h/framingData.height
-      baseZoom=common ? Math.min(fitWidth*.845,fitHeight*.98)*1.35 : Math.min(fitWidth,fitHeight)*.929
+      // A fixed gate keeps the portrait camera still through each handoff.
+      baseZoom=bookView()?Math.min(w/10.4,h/11.5):
+        common ? Math.min(fitWidth*.845,fitHeight*.98)*1.35 : Math.min(fitWidth,fitHeight)*.929
       controls.minZoom=baseZoom*0.22
       controls.maxZoom=baseZoom*9
       camera.zoom=baseZoom*ratio
@@ -204,13 +246,14 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   }
   const observer=new ResizeObserver(resize)
   observer.observe(canvas)
-  function fit(az=views.Isometric[0] as number,el=views.Isometric[1] as number) {
+  function fit(az:number=bookView()?12:views.Isometric[0],el:number=bookView()?7:views.Isometric[1]) {
+    if(!primary)return
     if(motion){motion.view(az,el);return}
     if(!b)return
     adjusting=true
     userView=false
     // Keep the same centre and zoom when orbit is switched on mid-film.
-    const box=framing(b,green?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,!!common||orbitRate!==0)
+    const box=framing(b,green&&!bookView()&&!comparison?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,!!common||orbitRate!==0)
     framingData=box
     controls.enableDamping=false
     controls.update()
@@ -250,7 +293,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     for(const m of [solid,panes])if(m){m.removeFromParent();m.geometry.dispose()}
 
   }
-  function rebuild(next:Design,reset=false,fixedSite:boolean|'slope'=false,reference?:Design,timelapse?:Plan,site?:ReturnType<typeof sharedSite>):Stats {
+  function rebuild(next:Design,reset=false,fixedSite:boolean|'slope'=false,reference?:Design,timelapse?:Plan,site?:ReturnType<typeof sharedSite>,model?:Building):Stats {
     if(site||common)reset=site!==common
     common=site
     // A pinch changes framing around the clearing, keeping its centre fixed.
@@ -272,7 +315,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       return {backend,triangles:b.triangles,pieces:b.pieces,time:performance.now()-t}
     }
     const sharedFilm=!!(site&&timelapse?.clearSeconds)
-    const result=timelapse?generate(restored(next),true,sharedFilm):generate(next)
+    const result=model??(timelapse?generate(restored(next),true,sharedFilm):generate(next))
     age=undefined
     activePlan=timelapse
     lastLife=undefined
@@ -291,11 +334,12 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     b=result
     burning=false
     solid=boards(b.solid,sharedFilm?siteMaterial:solidMaterial)
-    panes=boards(b.panes,paneMaterial,true)
+    panes=frameOnly?undefined:boards(b.panes,paneMaterial,true)
     if(solid)house.add(solid)
     if(panes)house.add(panes)
+    stock.group.visible=!volumeView
     stock.update(b.rocks)
-    ornaments.update([],b.props)
+    if(!frameOnly&&!volumeView)ornaments.update([],b.props)
     plant(fixedSite,undefined,timelapse?0:undefined)
     reveal(through)
     if(b.smoke.length)chimney.position.fromArray(b.smoke[0])
@@ -318,14 +362,14 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
         const frame=result.layout.frames.get(id)!,field=supportField(frame)
         return (room:LifeState['rooms'][number],p:P,foot=false)=>displaced(frame,field,room,p,foot)
       })
-      const timber=solid&&agingMesh(solid,b.solid,b,plan)
+      const timber=solid&&agingMesh(solid,b.solid,b,plan,false,frameOnly)
       const windows=panes&&agingMesh(panes,b.panes,b,plan,true)
       const flue=b.solid.flues.values().next().value
       const first=flue===undefined?-1:flue===0?0:b.solid.ends[flue-1]
       const chimneyId=b.solid.ranges.find(r=>r.start<=first&&first<r.start+r.count)?.id
       // Precompute a resting spot per loose object. Mugs and pails fall in
       // separate beats and stay among the timbers until the last cleanup.
-      const keepsakes=b.props.map((item,i)=>{
+      const keepsakes=(frameOnly||volumeView?[]:b.props).map((item,i)=>{
         const k=ids.get(item.id)!,{direction:d,fall}=plan.rooms[k]
         const band=fallBand(d,item.p[0],item.p[2])
         const noise=random(plan.seed,'spill/'+i)
@@ -337,10 +381,20 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
         const fail=fall&&band<fall.extent?band+4:Infinity
         return {item,k,fallen,fail,spill:.66+.31*noise(),clear:noise()<.5?.625:.75}
       })
-      const fire=b.interior?.hearth
+      // A footing only moves on a grade change or when its support fails.
+      const pads=b.rocks.map(s=>{
+        const k=ids.get(s.id)!,fall=plan.rooms[k].fall
+        const [x,y,z]=s.p,band=fall?fallBand(fall,x,z):Infinity
+        const fail=fall&&band<fall.extent?band+2:Infinity
+        const buried=b.layout.ground(x,z)-Math.max(.05,s.size[1]-.14)
+        return {k,y,buried,fail,visible:false,rock:{...s,p:[x,y,z] as P}}
+      })
+      const visiblePads:Rock[]=[]
+      let padsDirty=true
+      const fire=technical?undefined:b.interior?.hearth
       const stoveRoom=fire?ids.get(fire.id)!:-1
       let cleared=-1,regrown=-1,removed=-1,forestBeat=-1
-      ornaments.group.visible=true
+      ornaments.group.visible=!frameOnly
       age=frame=>{
         lastLife=frame
         const clearing=site?1:frame.clearing
@@ -367,18 +421,22 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
         timber?.(frame)
         windows?.(frame)
         const rooms=frame.rooms
-        stock.update(b.rocks.flatMap(s=>{
-          const k=ids.get(s.id)!,room=rooms[k]
-          const band=room.fall?fallBand(room.fall,s.p[0],s.p[2]):Infinity
-          const fallen=room.fall&&band<room.fall.extent&&room.step>=band+2
-          if(room.built<buildAt.Footings||frame.removal>=1)return []
-          // The timber settles into its stone seat. Keep each pad grounded.
-          const p:P=[...s.p]
-          const delta=groundOffset(p[0],p[2])
-          if(fallen||frame.removal>=.5)p[1]=b.layout.ground(p[0],p[2])-Math.max(.05,s.size[1]-.14)
-          p[1]+=delta
-          return [{...s,p}]
-        }))
+        for(const pad of pads){
+          const room=rooms[pad.k]
+          const visible=room.built>=buildAt.Footings&&frame.removal<1
+          if(pad.visible!==visible){pad.visible=visible;padsDirty=true}
+          if(!visible)continue
+          const p=pad.rock.p
+          const base=room.step>=pad.fail||frame.removal>=.5?pad.buried:pad.y
+          const y=base+groundOffset(p[0],p[2])
+          if(p[1]!==y){p[1]=y;padsDirty=true}
+        }
+        if(padsDirty){
+          visiblePads.length=0
+          for(const pad of pads)if(pad.visible)visiblePads.push(pad.rock)
+          stock.update(visiblePads)
+          padsDirty=false
+        }
         ornaments.update([],keepsakes.flatMap(({item,k,fallen,fail,spill,clear})=>{
           const room=rooms[k]
           if(room.built<buildAt.Details||frame.removal>=clear)return []
@@ -394,13 +452,13 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
           if(burning)stoveLight.position.fromArray(fixtures[stoveRoom](room,fire.p))
         }
         const lit=chimneyId&&rooms[ids.get(chimneyId)!]
-        chimney.visible=!!lit&&lit.built>=buildAt.Details&&lit.decay<.47&&!!b.smoke.length
+        chimney.visible=!volumeView&&!!lit&&lit.built>=buildAt.Details&&lit.decay<.47&&!!b.smoke.length
         if(chimney.visible&&lit)chimney.position.fromArray(fixtures[ids.get(lit.id)!](lit,b.smoke[0]))
         draw()
       }
       age(stateAt(plan,0))
     }
-    if(solid)setFinish(solid.geometry,b.solid,next.seed)
+    if(solid)setFinish(solid.geometry,b.solid)
     draw()
     return {backend,triangles:b.triangles,pieces:b.pieces,time:performance.now()-t}
   }
@@ -417,6 +475,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     draw()
   }
   function plant(mode:boolean|'slope',clearing?:number,regrowth?:number,removal=0){
+    if(volumeView)return
     const planting=common?.reference??design
     const {trees,stones,ferns,species}=planting.lot
     const family=JSON.stringify([planting.seed,trees,ferns,species,mode==='slope',regrowth!==undefined])
@@ -434,9 +493,10 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(!yard||fresh){
       yard?.dispose()
       const timber=field!.timber
-      const scraps=timber&&boards(timber,solidMaterial)
-      if(scraps&&timber)setFinish(scraps.geometry,timber,planting.seed)
-      yard=installer.plant(garden,visible,plantMask,forest?.life,scraps,forest?.stumps)
+      const scraps=timber&&boards(timber,looseMaterial)
+      if(scraps&&timber)setFinish(scraps.geometry,timber)
+      yard=installer.plant(garden,visible,plantMask,forest?.life,scraps)
+      yard.trees.visible=showTrees
       yard.group.visible=green
       scene.add(yard.group)
     }else if(changed||turnover)yard.update(garden,visible,plantMask)
@@ -542,21 +602,69 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   let inspection:{pick:(h?:Handle)=>void;place:(pins:Anchors)=>void;selected?:Handle}|undefined
   let lastInspection:typeof inspection,projected:Building|undefined
   const lastView=camera.matrixWorld.clone(),lastProjection=camera.projectionMatrix.clone()
+  let showDefinitions=false,showSeams=false,definitions:HTMLCanvasElement|undefined
+  function drawDefinitions(){
+    if((!showDefinitions&&!showSeams)||!b||motion){
+      if(definitions)definitions.hidden=true
+      return
+    }
+    if(!definitions){
+      definitions=document.createElement('canvas')
+      definitions.className='definitions'
+      definitions.setAttribute('aria-hidden','true')
+      canvas.after(definitions)
+    }
+    if(volumeView&&lastLife&&(lastLife.removal===1||lastLife.rooms.every(room=>room.built<buildAt.Footings))){
+      definitions.hidden=true
+      return
+    }
+    definitions.hidden=false
+    const css=definitions.style
+    css.left=canvas.offsetLeft+'px'
+    css.top=canvas.offsetTop+'px'
+    css.width=canvas.clientWidth+'px'
+    css.height=canvas.clientHeight+'px'
+    drawVolumes(definitions,camera,b,showDefinitions?'Rooms':'Off',house.matrixWorld,lastLife,activePlan?.seed,showSeams,volumeView)
+  }
   let inkVisible=false
+  function tintFill(){
+    // Neutralize daylight at the same luminance. The live coals and
+    // point light keep their color, including the bounce from the stove.
+    windowLight.color.setHex(skyTint)
+    windowLight.groundColor.setHex(groundTint)
+    if(clay){
+      windowLight.color.setScalar(1)
+      windowLight.groundColor.setScalar(.88)
+    }else if(!palette.amount.value){
+      for(const c of [windowLight.color,windowLight.groundColor]){
+        c.setScalar(.2126*c.r+.7152*c.g+.0722*c.b)
+      }
+    }
+  }
+  function drawScene(){
+    if(clay||cover||lightMode!=='off'){
+      indirect??=makeGI(renderer,scene,camera,mobile||phaseView,paperColor,fade,paperWeight,comparison==='ao')
+      indirect.render(clay?'ao':lightMode,cover,clay)
+    }else renderer.render(scene,camera)
+  }
   function render(now:number,force=false) {
     const t=materials.elapsed.value
     materials.breeze.value=(motion?.current().sample.params.wind??design.lot.wind)*(2.65+0.53*Math.sin(t*0.93)+0.27*Math.sin(t*1.76))
     const flame=burning?.93+.065*Math.sin(t*5.1)+.043*Math.sin(t*11.43+Math.cos(t*4))+.036*Math.cos(t*19.2):0
     stoveLight.intensity=flame*2.6*stovePower
     ember.value=flame*Math.sqrt(stovePower)
-    if((motion?.current().glazed??panes?.visible) && (force||now-lastProbe>(mobile?80:40))){
-      probe.capture(renderer,camera)
+    if(probe&&!clay&&(motion?.current().glazed??panes?.visible) && (force||lastProbe===-Infinity||showTrees&&now-lastProbe>(phaseView?125:mobile?80:40))){
+      probe?.capture(renderer,camera)
       lastProbe=now
     }
-    if(lightMode!=='off'){
-      indirect??=makeGI(renderer,scene,camera,mobile,paperColor,fade,paperWeight)
-      indirect.render(lightMode)
-    }else renderer.render(scene,camera)
+    if(volumeView){
+      breakdown??=makeBreakdown(undefined,true)
+      breakdown.render(scene,renderer.getPixelRatio(),()=>renderer.render(scene,camera))
+    }else if(clay||wireframe){
+      breakdown??=makeBreakdown(comparison==='ao'?paperColor:undefined)
+      breakdown.render(scene,renderer.getPixelRatio(),drawScene,wireframe,clay)
+    }else drawScene()
+    drawDefinitions()
     if(tracing&&!motion&&b){
       const overlay=tracing.layer!=='Off'||direct.highlighted()
       if(overlay||inkVisible)drawVolumes(tracing.el,camera,b,tracing.layer)
@@ -573,19 +681,25 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     }
     canvas.dataset.ready='true'
   }
+  document.addEventListener('visibilitychange',()=>{last=0},{signal})
   function frame(now:number){
     if(sleeping)return
     raf=requestAnimationFrame(frame)
-    const dt=Math.min(0.077,Math.max(0,now-last)*0.001)*simulationSpeed
+    const dt=last?Math.max(0,now-last)*.001*simulationSpeed:0
     last=now
     if((!b&&!motion)||document.hidden||!canvas.clientWidth)return
-    if(dt&&age&&playing&&orbitRate&&!motion&&!userAction){
-      camera.position.sub(controls.target).applyAxisAngle(vertical,orbitRate*dt).add(controls.target)
-      draw()
+    // Render callbacks can arrive in any order. Move the shared camera
+    // once before the first draw at this timestamp, including damping.
+    if(!rig||rig.updatedAt!==now){
+      if(rig)rig.updatedAt=now
+      if(dt&&age&&playing&&orbitRate&&!motion&&!userAction){
+        camera.position.sub(controls.target).applyAxisAngle(vertical,orbitRate*dt).add(controls.target)
+        draw()
+      }
+      if(!direct.active())controls.update()
     }
-    if(!direct.active())controls.update()
     if(motion){if(dt)motion.tick(dt)}
-    else if(playing&&dt){
+    else if(playing&&dt&&!volumeView){
       materials.elapsed.value+=1.6*dt*design.lot.wind
       dirty=Math.max(dirty,1)
     }
@@ -620,16 +734,20 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       inspection?.pick({id,kind:'floor',index:-1})
     }
   },{signal})
-  canvas.addEventListener('dblclick',()=>fit(),{signal})
+  if(primary)(rig?.primary.parentElement??canvas).addEventListener('dblclick',()=>fit(),{signal})
   signal.addEventListener('abort',()=>{
     suspend(true)
     observer.disconnect()
     motion?.stop()
-    controls.dispose()
+    if(primary)controls.dispose()
     indirect?.dispose()
+    definitions?.remove()
+    title?.dispose()
+    breakdown?.dispose()
+    looseMaterial.dispose()
     remove()
-    smoke();stock.dispose();ornaments.dispose()
-    yard?.dispose();probe.dispose();installer.dispose()
+    disposeSmoke?.();stock.dispose();ornaments.dispose()
+    yard?.dispose();probe?.dispose();installer.dispose()
     solidMaterial.dispose();siteMaterial.dispose();paneMaterial.dispose()
     plane.dispose();floor.material.dispose();grade.material.dispose()
     sun.shadow.dispose();assets.dispose()
@@ -647,8 +765,11 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     },
     seekAge(plan:Plan,time:number){
       if(!age||motion||plan!==activePlan)return false
-      forestTime.value=cabin+time/plan.duration
-      age(stateAt(plan,time))
+      // Keep the site identical across the six architectural studies.
+      forestTime.value=cabin+(phaseView?0:time/plan.duration)
+      const state=stateAt(plan,time)
+      if(phaseView)state.regrowth=0
+      age(state)
       return true
     },
     thumbnail(callback:(el:HTMLCanvasElement)=>void){thumb=callback;draw()},
@@ -659,7 +780,16 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       if(enable&&age&&!motion&&!common)fitCurrent()
     },
     get simulationSpeed(){return simulationSpeed},
-    backdrop(settings:Paper){
+    backdrop(settings:Paper,print=false,wire=false,studio=false,volumes=false,seams=false){
+      showSeams=studio&&seams
+      showDefinitions=studio&&volumes
+      wireframe=wire
+      clay=studio
+      tintFill()
+      const wasBook=bookView()
+      cover=print
+      glassTransmission.value=print?.72:.36
+      woodLift.value=print?1.75:0
       simulationSpeed=settings.simulationSpeed
       stovePower=settings.stove?settings.stoveStrength/100:0
       stoveLight.distance=settings.stoveRadius
@@ -671,32 +801,39 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       ramp.value.set(settings.bottomY,1/Math.max(.001,settings.topY-settings.bottomY),
         settings.fade?settings.bottomOpacity/100:0,settings.fade?settings.topOpacity/100:0)
       background.set(settings.background)
-      probe.skyColor.copy(background).multiplyScalar(.94)
+      if(title)title.mesh.visible=cover
+      if(wasBook!==bookView()&&b)fit()
       sun.intensity=2*Math.PI*settings.sun/100
       windowLight.intensity=Math.PI*settings.fill/100
-      // The shadow catcher draws independently of light intensity. Fade it
-      // with the sun, keeping the original ground density at full daylight.
-      const strength=settings.shadows/100
-      sun.shadow.intensity=Math.min(1,strength/defaultShadow)
-      floor.material.opacity=Math.max(defaultShadow,strength)*Math.min(1,settings.sun/100)
+      const daylight=Math.min(1,(settings.sun+settings.fill)/75)
+      materials.treeFillLight.value=.15*daylight
+      palette.groundFill.value=.22*daylight
+      // The ground catcher already reads this same shadow mask as the house.
+      // Leave its material fully opaque so the slider is applied only once.
+      sun.shadow.intensity=settings.shadows/100
       lastProbe=-Infinity
       draw()
     },
     color(enabled:boolean){
       palette.amount.value=enabled?1:0
-      // Neutralize daylight at the same luminance. The live coals and
-      // point light keep their color, including the bounce from the stove.
-      windowLight.color.setHex(skyTint)
-      windowLight.groundColor.setHex(groundTint)
-      if(!enabled){
-        for(const c of [windowLight.color,windowLight.groundColor]){
-          c.setScalar(.2126*c.r+.7152*c.g+.0722*c.b)
-        }
-      }
+      tintFill()
       lastProbe=-Infinity
       draw()
     },
     lightingMode(v:LightingMode){lightMode=v;draw()},
+    coverFormat(next:string){
+      const wasBook=bookView()
+      format=next
+      if(wasBook!==bookView()&&b)fit()
+      else resize()
+    },
+    trees(visible:boolean){
+      showTrees=visible
+      if(yard)yard.trees.visible=visible
+      probe?.trees(visible)
+      lastProbe=-Infinity
+      draw()
+    },
     landscape(v:boolean){
       green=v
       if(motion){motion.refresh();return}
@@ -709,13 +846,15 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       if(!b&&!motion)throw Error('Wait for the first frame.')
       clearTint?.()
       if(time!==undefined)materials.elapsed.value=time
+      if(title)title.mesh.visible=cover&&!transparent
       if(transparent){scene.background=null;renderer.setClearColor(0x000000,0)}
       render(performance.now(),true)
       render(performance.now())
       const output=document.createElement('canvas')
       output.width=canvas.width;output.height=canvas.height
       output.getContext('2d')!.drawImage(canvas,0,0)
-      scene.background=background
+      scene.background=clearPanel?null:background
+      if(title)title.mesh.visible=cover
       draw()
       return output
     },

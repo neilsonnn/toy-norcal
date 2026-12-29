@@ -195,7 +195,7 @@ export function siteField(reference:Design,design:Design,smallTrees:boolean,allo
   let treeMask:boolean[]=[],plantMask:boolean[]=[]
   let shown=new Set<Rock>()
   let gradeX=NaN,gradeZ=NaN
-  let garden=baseline
+  let garden=baseline,stoneDensity=NaN
   let clearingSite=false
   const cycle=allowRegrowth?forestCycle(planted,design.seed):undefined
   function sample(layout:Layout,density:number,clearingProgress=1,regrowth=0,removal=0){
@@ -233,6 +233,10 @@ export function siteField(reference:Design,design:Design,smallTrees:boolean,allo
       if(show!==plantMask[i])changed=true
       return show
     })
+    // During playback the pebble bed depends only on the original site,
+    // density and grade. Changes in vegetation do not move any stones.
+    if(growth&&!sloped&&density===stoneDensity)return {garden,treeMask,plantMask,changed}
+    stoneDensity=density
     const next=new Set<Rock>()
     if(density){
       for(const rock of scraps?.stones??[])next.add(rock)

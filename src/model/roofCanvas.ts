@@ -28,7 +28,7 @@ export function planRoofCanvas(c:Carpenter,outline:UV[],surface:SurfacePoint,lef
   const cuts=c.space.cutters(c.frame,'Roof',undefined,facet)
   const rng=random(c.seed,'roof canvas')
   const fraction=.68+.16*rng(),phase=tau*rng(),loose=rng()>.5
-  const color=.34+.116*rng()
+  const color=.15+.015*rng()
   const slope=unit(sub(c.world(surface(0,0)),c.world(surface(0,1))))
   const exposure=1+.32*slope[0]+.45*slope[2]
   // Span one to three bays. Keep the two upper tacks close to rafters.

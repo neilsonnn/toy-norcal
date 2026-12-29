@@ -165,7 +165,7 @@ export async function makeMaterials(forestTime?: Value, palette?: Palette) {
   const [leaves, needles, leavesNormal, needlesNormal, gust] = maps
   for (const map of [leaves, needles, gust]) map.colorSpace = SRGBColorSpace
 
-  const elapsed = uniform(0), breeze = uniform(1)
+  const elapsed = uniform(0), breeze = uniform(1), treeFillLight = uniform(0.15)
   // The site trees keep their leaves after five growth steps. A zero span
   // keeps the reflected forest fully grown. Wind runs on its own clock.
   const life = attribute('treeLife', 'vec2')
@@ -173,7 +173,7 @@ export async function makeMaterials(forestTime?: Value, palette?: Palette) {
   const growth = age?.div(0.64).saturate().mul(5).floor().mul(0.16).add(0.2)
   const maturity = growth && life.y.greaterThan(0).select(growth, float(1))
   function tree(atlas: Texture, normalMap: Texture, canopy?: Canopy) {
-    const material = new MeshStandardNodeMaterial({ roughness: 0.83, side: DoubleSide, normalMap, alphaTest: 0.5 })
+    const material = new MeshStandardNodeMaterial({ fog: false, roughness: 0.83, side: DoubleSide, normalMap, alphaTest: 0.5 })
     material.normalScale.setScalar(0.55)
     const coords = canopy ? canopy.leafUV() : uv()
     if (canopy) material.normalNode = normalMapNode(texture(normalMap, coords), vec2(0.55))
@@ -182,21 +182,22 @@ export async function makeMaterials(forestTime?: Value, palette?: Palette) {
     const { albedo, opacity, emission } = canopy
       ? burningTree(gray, texel.a, canopy.noise, float(elapsed))
       : { albedo: gray, opacity: maturity ? texel.a.mul(leafFill(maturity)) : texel.a, emission: vec3(0) }
-    const tone=palette&&!canopy
-      ? attribute('_wind','vec4').y.greaterThan(0).select(palette.foliage,palette.redwood)
-      : vec3(1)
-    const diffuse=vec3(albedo).mul(tone)
-    material.colorNode = vec4(diffuse, opacity)
+    const leaf = attribute('_wind', 'vec4').y.greaterThan(0)
+    const tone = palette && !canopy ? leaf.select(palette.foliage, palette.redwood) : vec3(1)
+    const diffuse = vec3(albedo).mul(tone)
+    // Soften leaf contrast and give bark half the canopy fill.
+    const base = canopy ? diffuse : leaf.select(diffuse.mul(0.49), diffuse)
+    material.colorNode = vec4(base, opacity)
     material.castShadowNode = vec4(0, 0, 0, opacity)
     material.positionNode = canopy
       ? canopy.pose(positionLocal, attribute('treeBase', 'vec4'), attribute('joints', 'vec4'))
       : treeMotion(float(elapsed), gust, float(breeze).mul(windStrength), maturity)
-    if (canopy) material.emissiveNode = emission
+    material.emissiveNode = canopy ? emission : diffuse.mul(treeFillLight).mul(leaf.select(1, 0.5))
     return material
   }
   function solid(gray: number, roughness: number) {
     const color = new Color().setScalar(gray)
-    return new MeshStandardNodeMaterial({ color, flatShading: true, roughness })
+    return new MeshStandardNodeMaterial({ fog: false, color, flatShading: true, roughness })
   }
   const surfaces = {
     broadleaf: tree(leaves, leavesNormal), pine: tree(needles, needlesNormal),
@@ -220,7 +221,7 @@ export async function makeMaterials(forestTime?: Value, palette?: Palette) {
     }
     return { broadleaf, pine, ground, dispose() { broadleaf.dispose(); pine.dispose(); ground.dispose() } }
   }
-  return { ...surfaces, pineShade, elapsed, breeze, underSmoke, dispose() {
+  return { ...surfaces, pineShade, elapsed, breeze, treeFillLight, underSmoke, dispose() {
     pineShade.dispose()
     for (const material of Object.values(surfaces)) material.dispose()
     for (const map of maps) map.dispose()

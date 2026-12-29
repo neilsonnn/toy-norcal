@@ -8,7 +8,7 @@ import {stageIndex} from '../src/model/assembly'
 import {agingMesh} from '../src/view/lifetime'
 
 describe('Lived-in timber repairs',()=>{
-  it('fits a few solid patches to standing wood and finishes before abandonment',()=>{
+  it('fits frequent solid patches to standing wood and finishes before abandonment',()=>{
     const kinds=new Set<string>()
     let jobs=0
     for(const d of library){
@@ -16,7 +16,7 @@ describe('Lived-in timber repairs',()=>{
       const stock=schedule(b.solid,b,plan,false)
       const repairs=planRepairs(b.solid,stock,plan)
       jobs+=repairs.length
-      expect(repairs.length).toBeLessThanOrEqual(5)
+      expect(repairs.length).toBeLessThanOrEqual(16)
       expect(new Set(repairs.map(p=>p.source)).size).toBe(repairs.length)
       for(const {source,at,position,normal,surface} of repairs){
         const board=stock[source]
@@ -35,7 +35,7 @@ describe('Lived-in timber repairs',()=>{
         expect(thickness).toBeLessThan(.08)
       }
     }
-    expect(jobs).toBeGreaterThan(2*library.length)
+    expect(jobs).toBeGreaterThan(10*library.length)
     expect(kinds.has('Roof')&&kinds.has('Cladding')).toBe(true)
     expect(kinds.has('Footings')||kinds.has('Structure')).toBe(true)
   })

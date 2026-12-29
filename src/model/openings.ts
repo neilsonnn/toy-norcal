@@ -112,7 +112,7 @@ function drape(s:Sash,key:string,head:(x:number)=>number){
     const z=lerp(s.swing?.094:.14,.164,t)+Math.sin(Math.PI*t)*.029+wave*(.004+.038*t)
     return wall(x,y,z)
   }))
-  c.cloth(rows,[.28+.105*rng(),0,.98])
+  c.cloth(rows,[.15+.015*rng(),0,.98])
 }
 
 // Start with one aperture per requested sash. Covering a portion of a sash

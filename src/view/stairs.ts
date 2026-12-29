@@ -2,7 +2,7 @@ import {BoxGeometry,BufferAttribute,DynamicDrawUsage,InstancedBufferAttribute,In
 import type {Palette} from '../autoroad/palette'
 import {propMaterial} from '../autoroad/surface'
 import type {Building} from '../model/generate'
-import {decayDarkening} from './finish'
+import {decayDarkening,woodWear} from './finish'
 import {buildAt,type LifeState,type Plan} from '../model/lifetime'
 import {clamp,random,type P} from '../model/math'
 import {displaced,fallBand,supportField} from '../model/settlement'
@@ -80,7 +80,7 @@ export function adaptiveStairs(b:Building,plan:Plan,palette:Palette){
       const run=ladder?.062:ramp?.255:dogleg?.31:rope?.216:.258
       const drop=ladder?.289:ramp?.114:wide?.173:.198
       const [dx,,dz]=out,[ux,uy,uz]=across,side=ladder?.332:rope?.4:.493
-      const stain=1-decayDarkening*.77*decay**.82
+      const stain=1-decayDarkening*.77*woodWear(decay)
       const soil=(x:number,z:number)=>b.layout.ground(x,z)+height(x,z)-rise
       function at(t:number,s:number,lift=0):P{
         // The first step follows the lean of the porch, then levels out.
@@ -88,8 +88,8 @@ export function adaptiveStairs(b:Building,plan:Plan,palette:Palette){
       }
       function contact(s:number){
         return stairContact(t=>{
-          const [x,y,z]=at(t,s)
-          return y-soil(x,z)
+          const y=cy-drop*t+uy*s*clamp(1-t/3)
+          return y-soil(cx+dx*run*t+ux*s,cz+dz*run*t+uz*s)
         })
       }
       // The walking line sets the step count. Each side meets its own

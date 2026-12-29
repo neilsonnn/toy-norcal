@@ -4,7 +4,7 @@ import type { ReflectionProbe } from './forestGlass'
 import type { Basin } from './layout'
 import type { Palette } from './palette'
 
-export function propMaterial(instanced = false, lake?: Basin, reflect?: ReflectionProbe, palette?:Palette) {
+export function propMaterial(instanced = false, lake?: Basin, reflect?: ReflectionProbe, palette?:Palette, transmission:Node|number=0.36) {
   const surface = attribute('_surface', 'vec3')
   const material = new MeshStandardNodeMaterial({ side: DoubleSide })
   if (reflect) {
@@ -15,7 +15,7 @@ export function propMaterial(instanced = false, lake?: Basin, reflect?: Reflecti
     // The glass passes daylight into the room. Keep some transmission
     // head-on, increasingly reflect the forest at grazing angles.
     const grazing = normalView.dot(positionViewDirection).saturate().oneMinus().pow(5)
-    const through = attribute('_glass', 'float').mul(0.36).mul(grazing.oneMinus())
+    const through = attribute('_glass', 'float').mul(transmission).mul(grazing.oneMinus())
     material.opacityNode = through.oneMinus()
     material.castShadowNode = vec4(0)
   }
@@ -29,17 +29,13 @@ export function propMaterial(instanced = false, lake?: Basin, reflect?: Reflecti
     gray = gray.mul(wet.mul(0.27).oneMinus())
     roughness = roughness.mul(wet.mul(0.32).oneMinus())
   }
-  // Canvas and galvanized work stay neutral. As the paint weathers
-  // back to the wood value the redwood shows through the old coat.
+  // Keep canvas neutral at the same luminance scale as the redwood.
   let tint:Node=vec3(1)
   if(palette){
     const finish=attribute('_finish','float')
-    const paint=finish.greaterThan(3.5).select(vec3(.196,.331,.452),
-      finish.greaterThan(2.5).select(vec3(.52,.16,.142),vec3(1,.985,.94)))
-    const coat=gray.smoothstep(.245,.74).mul(finish.greaterThan(1.5).select(1,0))
-    const trim=mix(vec3(1),paint,float(palette.amount))
-    const natural=mix(palette.redwood,trim,coat)
-    tint=surface.y.greaterThan(.01).or(finish.equal(1)).or(roughness.lessThan(.75)).select(vec3(1),natural)
+    const canvas=vec3(palette.redwood.dot(vec3(.2126,.7152,.0722)))
+    const natural=finish.equal(1).select(canvas,palette.redwood)
+    tint=surface.y.greaterThan(.01).or(finish.equal(5)).or(roughness.lessThan(.75)).select(vec3(1),natural)
   }
   material.colorNode = vec3(gray).mul(tint)
   material.metalnessNode = surface.y

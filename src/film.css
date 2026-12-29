@@ -18,6 +18,9 @@ body {
   grid-template-columns: minmax(0,1fr);
 }
 main {position:relative}
+.stacked main {cursor:none;display:grid;grid-template-rows:repeat(3,minmax(0,1fr));grid-template-columns:minmax(0,1fr)}
+.stacked canvas {min-height:0;min-width:0;pointer-events:none}
+.stacked footer {display:none}
 canvas {display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 canvas:active {cursor:grabbing}
 p {position:absolute;inset:50% 0 auto;margin:0;text-align:center}
@@ -62,6 +65,9 @@ button:focus-visible {outline:1px solid;outline-offset:-3px}
 .lighting span {flex:1}
 .lighting button {width:40px}
 .options {justify-content:space-between}
+#phasesLink:not([hidden]),#gridLink {display:block;line-height:36px}
+#phasesLink,#gridLink,#switchLayout {color:inherit;text-decoration:none}
+#phasesLink:hover,#gridLink:hover,#switchLayout:hover {text-decoration:underline}
 .effect > button {display:flex;align-items:center;justify-content:space-between;width:100%;min-height:36px}
 .effect > div {padding-bottom:6px}
 .effect,.options {border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
@@ -103,3 +109,61 @@ nav button {flex:0 0 44px;font-size:13px}
 @media(max-height:500px) {
   footer {padding-bottom:env(safe-area-inset-bottom)}
 }
+
+canvas.definitions[hidden] {display:none}
+canvas.definitions {position:absolute;pointer-events:none;z-index:1}
+:root:not(.clay) :is(#definitions,#intersections) {display:none}
+#trees,#wireframe,#clay,#definitions,#intersections {display:flex;justify-content:space-between;align-items:center;width:100%;min-height:36px}
+.clay :is(#finishes label:has(input[type=color]),.lighting,#palette,.effect:has(#fade),.effect:has(#stove)) {display:none}
+:root.cover {--ink:#201d1e}
+.cover footer {color:#f0aa62;font-weight:600}
+.cover #paper {background:#a6927b;color:#201d1e;accent-color:#201d1e}
+.cover #paper input {color-scheme:light}
+.cover .tools button[aria-pressed=true] svg {background:#201d1e;color:#f0aa62}
+.swatches {flex-wrap:wrap;column-gap:5px}
+.swatches button {gap:4px}
+.swatches button::before {width:10px;height:10px}
+
+#coverFormat {display:flex;align-items:center;gap:12px}
+#coverFormat span {flex:1}
+#coverFormat button {min-height:36px}
+#coverFormat button[aria-pressed=true] {text-decoration:underline;text-underline-offset:4px}
+:root:not(.cover) #coverFormat,.stacked #coverFormat {display:none}
+.cover.book body {background:#181716}
+.cover.book main {
+  place-self:center;
+  width:min(100vw,calc((100dvh - 56px - env(safe-area-inset-bottom)) * 386 / 518));
+  aspect-ratio:386 / 518;
+  min-height:0;
+  background:var(--paper);
+}
+.cover.book.square main {
+  width:min(100vw,calc(100dvh - 56px - env(safe-area-inset-bottom)));
+  aspect-ratio:1;
+}
+.cover.book main canvas {position:absolute;inset:0}
+
+body.comparison {background:var(--grid-gray)}
+.comparison canvas[data-view]:not([data-view="cover"]) {
+  background:transparent var(--grid-type,none) center / 100% 100% no-repeat;
+}
+.comparison main,.phases main {
+  place-self:center;
+  width:min(100vw,calc(100dvh - 56px - env(safe-area-inset-bottom)));
+  aspect-ratio:1;
+  min-height:0;
+  display:grid;
+  grid-template:repeat(2,minmax(0,1fr)) / repeat(2,minmax(0,1fr));
+  gap:2px;
+}
+.comparison main canvas,.phases main canvas {min-width:0;min-height:0}
+.comparison main p {color:#f0aa62}
+.comparison #paper :is(#coverFormat,#wireframe,#clay,#definitions,#intersections,.swatches,#finishes) {display:none}
+
+.phases main {
+  width:min(100vw,calc((100dvh - 56px - env(safe-area-inset-bottom)) / 3));
+  aspect-ratio:1/3;
+  grid-template:repeat(3,minmax(0,1fr)) / minmax(0,1fr);
+  gap:0;
+}
+.phases #paper #coverFormat {display:none}

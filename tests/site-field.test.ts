@@ -16,6 +16,7 @@ describe('anchored site',()=>{
       const start=sample(0),mid=sample(.5),end=sample(1)
       expect(end.garden.trees).toBe(start.garden.trees)
       expect(end.garden.plants).toBe(start.garden.plants)
+      expect(end.garden.stones).toBe(start.garden.stones)
       expect(mid.treeMask).toEqual(start.treeMask)
       expect(end.treeMask).toEqual(start.treeMask)
       const cover=end.garden.plants.filter((_,i)=>end.plantMask[i]&&!start.plantMask[i])

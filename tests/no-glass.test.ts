@@ -63,7 +63,7 @@ describe('Worn and abandoned windows',()=>{
     expect(b.panes.ranges.some(r=>r.stage==='Roof')).toBe(true)
     expect(b.panes.ranges.some(r=>r.stage==='Windows')).toBe(true)
   })
-  it('prepares one draped sheet as a single piece and keeps the timber underneath the paint',()=>{
+  it('prepares one draped sheet as a single piece and leaves the window timber bare',()=>{
     const d=fixture({stove:true,wear:0})
     const fresh=generate(d).solid,old=generate(fixture({...damage(.924),stove:true})).solid
     const prepared=generate(d,true).solid
@@ -78,7 +78,7 @@ describe('Worn and abandoned windows',()=>{
     expect(prepared.ranges.every(r=>ends.has(r.start+r.count))).toBe(true)
     const paint=(batch:typeof fresh)=>[...batch.painted].map(i=>batch.surface[(batch.ends[i]-1)*3])
     expect(paint(fresh).length).toBeGreaterThan(0)
-    expect(Math.min(...paint(fresh))).toBeGreaterThan(.7)
+    expect(Math.max(...paint(fresh))).toBeLessThan(.3)
     expect(Math.max(...paint(old))).toBeLessThan(.3)
     expect(Math.max(...paint(prepared))).toBeLessThan(.3)
     for(const i of prepared.painted)expect(prepared.muntins.has(i)||prepared.tarps.has(i)).toBe(false)

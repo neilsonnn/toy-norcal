@@ -1,8 +1,8 @@
 import {
-  AdditiveBlending, Mesh, PerspectiveCamera, PostProcessing, UnsignedByteType, Vector2,
+  AdditiveBlending, Color, Mesh, PerspectiveCamera, PostProcessing, UnsignedByteType, Vector2,
   type Material, type Node, type OrthographicCamera, type Scene, type TextureNode, type WebGPURenderer,
 } from 'three/webgpu'
-import { diffuseColor, float, Fn, mrt, normalView, output, pass, sample, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { diffuseColor, float, Fn, mix, mrt, normalView, output, pass, sample, uniform, viewportSize, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 
@@ -13,7 +13,7 @@ type Bounce=ReturnType<typeof ssgi>&{
 }
 
 export type LightingMode='ao'|'gi'|'off'
-export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCamera,mobile:boolean,paper:Node,fade:Node,paperWeight:Node){
+export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCamera,mobile:boolean,paper:Node,fade:Node,paperWeight:Node,gridClay=false){
   const source=pass(scene,camera,{samples:0})
   // Additive smoke should leave the underlying buffers alone. The shadow
   // catcher still supplies a normal and depth, even on unshadowed paper.
@@ -60,9 +60,7 @@ export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCa
   // Filter light and occlusion together using nearby, coplanar samples.
   // No history buffer to ghost when a roof drops or a new design arrives.
   const occ=ao(depth,normal,camera)
-  occ.radius.value=.58
-  occ.thickness.value=.42
-  occ.samples.value=mobile?8:16
+  const occlusionWeight=uniform(.64)
   occ.distanceExponent.value=1.5
   const center=uv()
   const beautyAt=beauty.sample(center)
@@ -85,14 +83,33 @@ export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCa
   // indirect light. Albedo alpha excludes only the top (paper) fade.
   const surface=albedo.sample(center)
   const lit=beautyAt.rgb.sub(paper.mul(surface.a.oneMinus()))
-  const ambient=beautyAt.rgb.sub(lit.mul(shade.oneMinus()).mul(.64))
+  const ambient=beautyAt.rgb.sub(lit.mul(shade.oneMinus()).mul(occlusionWeight))
   const filtered=filter(gi.getTextureNode(),texel)
   const indirect=filtered.rgb.mul(surface.rgb)
   const shaded=beautyAt.rgb.sub(lit.mul(filtered.a.oneMinus()).mul(.78)).add(indirect.mul(beautyAt.a))
   const outputFor=(rgb:Node)=>new PostProcessing(renderer,vec4(rgb,beautyAt.a))
   const plain={ao:outputFor(ambient),gi:outputFor(shaded)}
+  // Map the finished image to dark ink and unprinted kraft paper. Keep
+  // grain fixed in screen space, including while the camera is turning.
+  const print=(rgb:Node)=>{
+    const pixel=center.mul(viewportSize).floor()
+    const grain=pixel.dot(vec2(.06711056,.00583715)).fract().mul(52.982).fract().sub(.5)
+    const value=rgb.dot(vec3(.2126,.7152,.0722))
+    const tone=value.add(grain.mul(.009)).smoothstep(.009,.109)
+    const ink=vec3(.013,.011,.012)
+    const paperTone=mix(ink,paper,tone).mul(grain.mul(.085).add(1))
+    const fire=rgb.r.sub(rgb.g).smoothstep(.13,.65)
+    return outputFor(mix(paperTone,uniform(new Color(0xf0aa62)),fire))
+  }
+  const printed={ao:print(ambient),gi:print(shaded),off:print(beautyAt.rgb)}
   const keyed=new WeakSet<Material>()
-  function render(mode:Exclude<LightingMode,'off'>){
+  function render(mode:LightingMode,cover=false,clay=false){
+    // Broad contact shadows with a darker response in recessed joints.
+    occ.radius.value=clay?1.28:.58
+    occ.thickness.value=clay?.94:.42
+    occ.samples.value=clay?(mobile?16:32):(mobile?8:16)
+    occ.scale.value=clay?2.55:1
+    occlusionWeight.value=clay?.88:.64
     // Tree materials also draw into the single-output forest cube. Separate
     // the three-output shader in the renderer's program cache.
     scene.traverseVisible(child=>{
@@ -106,13 +123,21 @@ export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCa
     })
     const {width,height}=renderer.domElement
     const area=Math.max(1,width*height)
-    if(mode==='ao')occ.resolutionScale=Math.min(.85,Math.sqrt((mobile?360000:1400000)/area))
+    if(gridClay){
+      // Keep occlusion native. Supersample the geometry and resolve its
+      // edges through the linear color sampler before compositing AO.
+      // Depth stays single-sampled and readable by GTAO on WebGPU.
+      source.setResolutionScale(Math.max(1,Math.min(2,Math.sqrt((mobile?1400000:4800000)/area))))
+      occ.resolutionScale=1
+    }else if(mode==='ao')occ.resolutionScale=Math.min(.85,Math.sqrt((mobile?360000:1400000)/area))
     // Screen-space radius in r181 is specified in 32nds of the image width.
     if(mode==='gi')gi.radius.value=Math.min(6,Math.max(.5,32*1.65*camera.zoom/(camera.right-camera.left)))
-    plain[mode].render()
+    if(cover)printed[mode].render()
+    else if(mode!=='off')plain[mode].render()
   }
   return {render,dispose(){
     for(const effect of Object.values(plain))effect.dispose()
+    for(const effect of Object.values(printed))effect.dispose()
     occ.dispose();gi.dispose();source.dispose()
   }}
 }

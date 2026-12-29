@@ -25,6 +25,7 @@ export function boards(batch:Batch,material:Material,glass=false) {
   const order=stageIndex(batch)
   g.setIndex(new BufferAttribute(order.index,1))
   g.userData.stops=order.stops
+  g.userData.edgeMask=batch.edgeMask
   g.computeBoundingBox()
   const mesh=new Mesh(g,material)
   mesh.castShadow=!glass
@@ -37,6 +38,7 @@ type Clearing=ReturnType<typeof clearing>
 
 export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:SiteAssets,grove:(placements:Placement[])=>Group,time:SiteClock,palette?:Palette,terrainAt?:(xz:Node)=>Node) {
   const finish=propMaterial(true)
+  finish.fog=false
   const sources=new Map<string,{geometry:BufferGeometry,size:Vector3}>()
   const transform=new Object3D()
   function source(name:string) {
@@ -60,15 +62,19 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
       mesh.dispose()
       mesh.geometry.dispose()
     }
-    function update(rocks:Rock[],props:Prop[]=[]){
-      const parts=new Map<string,(Rock|Prop)[]>()
-      for(const item of [...rocks,...props]){
-        let list=parts.get(item.type)
-        if(!list){list=[];parts.set(item.type,list)}
-        list.push(item)
-      }
+    const parts=new Map<string,(Rock|Prop)[]>()
+    function append(item:Rock|Prop){
+      let list=parts.get(item.type)
+      if(!list){list=[];parts.set(item.type,list)}
+      list.push(item)
+    }
+    function update(rocks:Rock[],props?:Prop[]){
+      for(const list of parts.values())list.length=0
+      for(const rock of rocks)append(rock)
+      if(props)for(const prop of props)append(prop)
       for(const m of batches.values())m.visible=false
       for(const [name,items] of parts) {
+        if(!items.length)continue
         const {geometry,size}=source(name)
         let mesh=batches.get(name)
         if(!mesh || mesh.instanceMatrix.count<items.length) {
@@ -106,6 +112,7 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
     function dispose(){
       for(const mesh of batches.values())discard(mesh)
       batches.clear()
+      parts.clear()
       group.removeFromParent()
     }
     return {group,update,dispose}
@@ -115,7 +122,8 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
    * Always use the original positions to avoid accumulating rounding error. */
   function plant(initial:Clearing,visible?:boolean[],coverVisible?:boolean[],life?:TreeLife[],scraps?:Mesh,cut?:readonly boolean[]) {
     const rocks=objects()
-    rocks.update(initial.stones)
+    let stones=initial.stones
+    rocks.update(stones)
     const trees=grove(initial.trees)
     // A single ground transform sits above the instance matrices so that
     // every plant, pebble and offcut follows the plane, including shadows.
@@ -133,6 +141,8 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
       const g=mesh.geometry
       if(rootLift){
         mesh.material=mesh.material.clone()
+        // NodeMaterial.clone() resets fog, which would re-enable the cabin fade.
+        mesh.material.fog=false
         mesh.material.positionNode=mesh.material.positionNode!.add(rootLift)
         mesh.frustumCulled=false
       }
@@ -231,7 +241,7 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
     if(cut)remains?.update(initial.trees,cut)
     function update(yard:Clearing,visible?:boolean[],coverVisible?:boolean[]) {
       if(cut)remains?.update(yard.trees,cut)
-      rocks.update(yard.stones)
+      if(stones!==yard.stones){stones=yard.stones;rocks.update(stones)}
       for(const move of foliage)move(yard,visible)
       for(const move of ground)move(yard,coverVisible)
     }

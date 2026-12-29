@@ -1,5 +1,5 @@
-import {Batch, type Surface} from './joinery'
-import {repairBeats,type Piece,type Plan} from './lifetime'
+import {Batch, stain, wood} from './joinery'
+import {weather,type Piece,type Plan} from './lifetime'
 import {add, avg, distance, dot, mix, next, normal, random, type P, type Random} from './math'
 
 const daylight:P=[.52,.45,.72]
@@ -46,17 +46,17 @@ function patch({source,face,length,width,kind}:Seat,at:number,rng:Random){
   const cut=[atFace(.04*rng(),0),atFace(1,.04*rng()),atFace(1-.07*rng(),1),atFace(0,1-.05*rng())]
   const base=cut.map(p=>add(p,n,-.009)),height=(brace ? .048:.033)+.017*rng()
   const top=cut.map(p=>add(p,n,height+.005*rng()))
-  const timber:Surface=[.215+.046*rng(),0,.87]
+  const timber=stain(wood,1.08+.04*rng())
   const out=new Batch(36)
   const quad=(a:P,b:P,c:P,d:P,tone:number)=>{
-    out.triangle('', 'Details',a,b,c,timber,tone)
-    out.triangle('', 'Details',a,c,d,timber,tone)
+    out.triangle('', 'Details',a,b,c,timber,tone,5)
+    out.triangle('', 'Details',a,c,d,timber,tone,3)
   }
   quad(top[0],top[1],top[2],top[3],1)
   quad(base[3],base[2],base[1],base[0],.73)
   top.forEach((p,i)=>quad(p,base[i],next(base,i),next(top,i),i%2 ? .69:.83))
-  const {position,normal:normals,surface}=out.finish()
-  return {source,at,position,normal:normals,surface}
+  const {position,normal:normals,surface,edgeMask}=out.finish()
+  return {source,at,position,normal:normals,surface,edgeMask}
 }
 
 export function planRepairs(batch:Batch,stock:Piece[],plan:Plan){
@@ -68,16 +68,23 @@ export function planRepairs(batch:Batch,stock:Piece[],plan:Plan){
   })
   candidates.sort((a,b)=>b.score-a.score)
   const selected:Seat[]=[]
-  const count=Math.min(repairBeats.length,3+Math.floor(rng()*3))
-  const beats=repairBeats.slice()
-  while(beats.length>count)beats.splice(Math.floor(rng()*beats.length),1)
+  // Schedule the work across the finished house, then translate each job
+  // into its room's own weathering clock. Keep two later maintenance visits.
+  const early=10+Math.floor(rng()*5),count=early+2
+  const times=Array.from({length:early},(_,i)=>plan.buildSeconds+
+    (plan.livedEnd-plan.buildSeconds)*(i+.3+.4*rng())/early)
+  const beat=(s:Seat,i:number)=>{
+    if(i>=early)return i===early?.32:.44
+    const room=plan.rooms[stock[s.source].room]
+    return weather((times[i]-room.end)*room.speed)
+  }
   for(let i=0;i<count;i++){
-    const kind=i===2&&rng()<.58?'brace':i%2?'wall':'roof'
+    const kind=i%5===2&&rng()<.8?'brace':i%2?'wall':'roof'
     // Leave each patch enough sound timber to last beyond installation.
-    const available=(s:Seat)=>stock[s.source].lost>beats[i]+.09&&selected.every(p=>distance(p.center,s.center)>.56)
+    const available=(s:Seat)=>stock[s.source].lost>beat(s,i)+.09&&selected.every(p=>distance(p.center,s.center)>.42)
     const fit=candidates.find(s=>s.kind===kind&&available(s))??candidates.find(available)
     if(!fit)break
     selected.push(fit)
   }
-  return selected.map((s,i)=>patch(s,beats[i],rng))
+  return selected.map((s,i)=>patch(s,beat(s,i),rng))
 }

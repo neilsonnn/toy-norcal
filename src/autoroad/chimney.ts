@@ -20,20 +20,23 @@ export function smokeAt(flue: Object3D, tip: Vector3, time: SiteClock, fadeAt?: 
   geometry.setIndex(quad.index)
   geometry.setAttribute('position', quad.attributes.position)
   geometry.setAttribute('uv', quad.attributes.uv)
-  geometry.instanceCount = 28
+  const lifetime = 1.2
+  geometry.instanceCount = Math.round(lifetime * 10)
   const material = new MeshBasicNodeMaterial({
-    color: 0xffffff, blending: AdditiveBlending, premultipliedAlpha: true, transparent: true, depthWrite: false,
+    fog: false, color: 0xffffff, blending: AdditiveBlending, premultipliedAlpha: true, transparent: true, depthWrite: false,
   })
   const clock = float(time)
-  const t = float(instanceIndex).div(geometry.instanceCount).add(clock.div(2.85)).fract()
-  const phase = windPhase(vec3(tip), clock.sub(t.mul(2.85)))
+  const t = float(instanceIndex).div(geometry.instanceCount).add(clock.div(lifetime)).fract()
+  const phase = windPhase(vec3(tip), clock.sub(t.mul(lifetime)))
+  // Let the plume clear the flue before the wind carries it across the roof.
+  const wind = t.smoothstep(0, .42)
   const drift = t.mul(t).mul(1.58).add(t.mul(2.55))
   const offset = vec3(
-    drift.mul(-0.34).add(phase.sin().mul(t).mul(0.39)),
-    t.mul(phase.mul(1.42).sin().mul(0.31).add(1.16)),
-    drift.add(phase.cos().mul(t).mul(0.36)),
-  )
-  const diameter = t.mul(phase.mul(2.4).cos().mul(0.34).add(1.64)).add(0.4)
+    drift.mul(-0.34).add(phase.sin().mul(t).mul(0.39)).mul(wind),
+    t.mul(phase.mul(1.42).sin().mul(0.31).add(2.65)),
+    drift.add(phase.cos().mul(t).mul(0.36)).mul(wind),
+  ).mul(lifetime / 2.85)
+  const diameter = t.mul(phase.mul(2.4).cos().mul(0.34).add(1.64)).add(0.4).mul(0.7)
   const center = modelViewMatrix.mul(vec4(offset, 1))
   const vertex = center.add(vec4(positionGeometry.xy.mul(diameter), 0, 0))
   material.vertexNode = cameraProjectionMatrix.mul(vertex)
@@ -43,7 +46,6 @@ export function smokeAt(flue: Object3D, tip: Vector3, time: SiteClock, fadeAt?: 
   if (fadeAt) {
     // An additive billboard should contribute less white as it fades,
     // without adding any of the background color to the scene.
-    material.fog = false
     const height = varying(cameraWorldMatrix.mul(vertex).y)
     material.opacityNode = material.opacityNode.mul(fadeAt(height).oneMinus())
   }

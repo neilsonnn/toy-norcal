@@ -5,8 +5,24 @@ import {floorClearance,supportField} from '../model/settlement'
 import {planRepairs} from '../model/repairs'
 import {clamp,lerp,random,hash} from '../model/math'
 import type {Building} from '../model/generate'
-import {decayDarkening} from './finish'
+import {decayDarkening,woodWear} from './finish'
 import type {Batch} from '../model/joinery'
+
+// Shared by the stock and the projected construction lines.
+export function roofFlex(u:number,h:number,v:number,span:number,depth:number,scar:number,interior:number){
+  return interior*(.54+.46*sagProfile(u,h,v,span,depth,scar))
+}
+
+export function tipPoint(out:{[index:number]:number},i:number,x:number,y:number,z:number,rise:number,
+  d:LifeState['rooms'][number]['direction'],roof:boolean,interior:number,removal:number,ground:(x:number,z:number)=>number){
+  const weak=1-clamp(((d.x-x)*d.dx+(d.z-z)*d.dz)/d.span)
+  const drop=roof?.10+.56*weak+.21*interior:removal===.25?.02+.13*weak:.29+.48*weak
+  const run=roof?.16+.12*weak:Math.sqrt(drop*(2-drop))
+  const slide=Math.min(rise,1.8)*run
+  out[i]+=slide*d.dx
+  out[i+2]+=slide*d.dz
+  out[i+1]=Math.max(y-rise*drop,ground(out[i],out[i+2])+.03)
+}
 
 // A collapsed house leaves its real boards on site. Turn each timber onto
 // its widest face, keep the floor together and stack the roof over the walls.
@@ -114,7 +130,7 @@ function fallenStock(b:Building,batch:Batch,parts:Piece[],plan:Plan){
 
 // Build a single stock list. Keep coordinates in the generator untouched so
 // scrubbing, replay and jumping between rooms never accumulate deformation.
-export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false){
+export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false,frameOnly=false){
   const g=mesh.geometry
   mesh.frustumCulled=false
   const parts=schedule(batch,b,plan,glass)
@@ -122,7 +138,13 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
   const rubble=!glass&&(plan.clearSeconds||plan.rooms.some(r=>r.fall))?fallenStock(b,batch,parts,plan):undefined
   // Append a few repair planks to the same draw. Their host boards remain
   // intact. Losing the host removes its patch in the very same frame.
-  const repairs=glass?[]:planRepairs(batch,parts,plan)
+  const repairs=glass||frameOnly?[]:planRepairs(batch,parts,plan)
+  // Select after scheduling so hidden boards still affect the real collapse
+  // and the remaining beams keep their original ages and support failures.
+  const framing=frameOnly?parts.map((p,i)=>
+    p.stage==='Footings'||p.stage==='Structure'||batch.piles.has(i)||batch.joists.has(i)||
+    batch.braces.has(i)||batch.plates.has(i)||batch.uprights.has(i)||batch.rafters.has(i)||
+    batch.stringers.has(i)||batch.rails.has(i)||batch.treads.has(i)):undefined
   let count=batch.count
   for(const patch of repairs){
     const start=count
@@ -138,6 +160,12 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
   }
   const xyz=extend('position'),finish=extend('surface')
   if(repairs.length)g.setIndex(new BufferAttribute(count>=65535?new Uint32Array(count):new Uint16Array(count),1))
+  if(repairs.length){
+    const masks=new Uint8Array(count/3)
+    masks.set(batch.edgeMask)
+    repairs.forEach((p,i)=>masks.set(p.edgeMask,parts[original+i].start/3))
+    g.userData.edgeMask=masks
+  }
   const index=g.index!
   const pos=new BufferAttribute(xyz.slice(),3).setUsage(DynamicDrawUsage)
   const surface=new BufferAttribute(finish.slice(),3).setUsage(DynamicDrawUsage)
@@ -160,6 +188,7 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
   const fields=plan.rooms.map(({id})=>supportField(b.layout.frames.get(id)!))
   const scars=plan.rooms.map(({id})=>random(hash(plan.seed,id))()*Math.PI*2)
   for(const [pieceIndex,p] of parts.entries()){
+    if(framing&&!framing[pieceIndex])continue
     const {id}=plan.rooms[p.room],field=fields[p.room]
     const frame=b.layout.frames.get(id)!,r=frame.region
     const board=batch.decking.has(pieceIndex)||(p.stage==='Floors'&&!batch.joists.has(pieceIndex)&&
@@ -203,7 +232,7 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
       // The middle of a bowed floor and the outer ends of a deck can
       // touch ground before a post. Keep the plank's local thickness.
       if(board&&h<.1)floorMin[k]=Math.max(.002,floorClearance+h)
-      if(p.stage==='Roof')flex[k]=interior*(.54+.46*sagProfile(u,h,v,r.span,r.depth,scars[p.room]))
+      if(p.stage==='Roof')flex[k]=roofFlex(u,h,v,r.span,r.depth,scars[p.room],interior)
     }
   }
   if(pin)for(const {start,end,top,foot} of batch.stairRuns){
@@ -217,8 +246,10 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
   if(anchors)g.setAttribute('_groundPin',anchors)
   const shown=new Uint8Array(parts.length),lastSettlement=new Float64Array(parts.length).fill(-1)
   const lastDecay=new Float64Array(parts.length).fill(-1)
+  const weathering=new Float64Array(plan.rooms.length)
   let first=true
   return ({rooms,removal}:LifeState)=>{
+    if(!glass)for(let i=0;i<rooms.length;i++)weathering[i]=woodWear(rooms[i].decay)
     const complete=rooms.every(r=>r.built===1)
     // A roof lands on the surviving part of its deck. Broken corners and
     // rooftop additions have no platform of their own to catch the debris.
@@ -230,6 +261,7 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
     let maskChanged=first,moved=false,aged=false,turned=false,landed=false
     first=false
     for(let j=0;j<parts.length;j++){
+      if(framing&&!framing[j])continue
       const p=parts[j],room=rooms[p.room]
       const patch=j>=original?repairs[j-original]:undefined
       const down=room.step>=p.fallAt||room.decay>=p.spillAt
@@ -277,14 +309,7 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
             if(tip){
               // One continuous field across the joints. The near eave
               // drops first, then posts and siding pivot about the sill.
-              const weak=1-clamp(((d.x-xyz[i])*d.dx+(d.z-xyz[i+2])*d.dz)/d.span)
-              const rise=height[k],interior=clamp(c)
-              const drop=p.roof?.10+.56*weak+.21*interior:removal===.25?.02+.13*weak:.29+.48*weak
-              const run=p.roof?.16+.12*weak:Math.sqrt(drop*(2-drop))
-              const slide=Math.min(rise,1.8)*run
-              pos.array[i]+=slide*d.dx
-              pos.array[i+2]+=slide*d.dz
-              pos.array[i+1]=Math.max(y-rise*drop,ground(pos.array[i],pos.array[i+2])+.03)
+              tipPoint(pos.array,i,xyz[i],y,xyz[i+2],height[k],d,p.roof,clamp(c),removal,ground)
             }
           }
         }
@@ -295,27 +320,23 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
       lastDecay[j]=decay
       aged=true
       const wear=patch?decay-patch.at:decay
+      const weathered=patch?woodWear(wear):weathering[p.room]
       // Worn fabric gathers grime, enamel dulls, and cold iron loses its sheen.
-      const grime=batch.furnishings.has(j)?clamp((decay-.24)/.76)*(.72+.28*p.rot):0
+      const furnishing=batch.furnishings.has(j)
+      const grime=furnishing?clamp((decay-.24)/.76)*(.72+.28*p.rot):0
       for(let i=p.start*3;i<p.end*3;i+=3){
         const exposure=wash[i/3]
         const timber=!p.tarp&&!p.roofTarp&&finish[i+1]===0&&finish[i+2]>.75
         // Wet grain at the foot of a wall blackens first. Fresh offcuts
         // weather from their own installation, leaving lighter scars.
-        const dark=timber ? Math.max(.10,1-(.63+exposure)*wear**.82) : 1-wear*exposure*.24
+        const dark=timber||p.tarp||p.roofTarp ? Math.max(.10,1-(.63+exposure)*weathered) : 1-wear*exposure*.24
         const metal=finish[i+1]>.12
-        if(batch.furnishings.has(j)){
+        if(furnishing){
           surface.array[i+2]=lerp(finish[i+2],timber?.97:metal?.92:.74,grime)
           surface.array[i+1]=finish[i+1]*(1-.68*grime)
         }
         const stain=timber?1:1-grime*(metal?.48:.65)
-        const wood=finish[i]*lerp(1,dark*stain,decayDarkening)*(p.roofTarp&&patched ? .79 : 1)
-        if(p.painted){
-          // Exposed ends and the lower sills lose their paint first.
-          const coat=clamp((.54+.33*p.rot-exposure-decay)*3.9)
-          surface.array[i]=lerp(wood,.76,coat)
-          surface.array[i+2]=lerp(finish[i+2],.77,coat)
-        }else surface.array[i]=wood
+        surface.array[i]=finish[i]*lerp(1,dark*stain,decayDarkening)
       }
     }
     if(landed&&anchors)anchors.needsUpdate=true

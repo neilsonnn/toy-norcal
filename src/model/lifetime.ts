@@ -10,9 +10,9 @@ import type {Batch,Stage} from './joinery'
 // independently seeded per room, so a replay or backward scrub is identical.
 export const timing={
   buildSeconds:.8,
-  maxSeconds:3,
-  decaySeconds:1.6,decayVariation:.1,
-  maintenance:.66,acceleration:.44,
+  livedSeconds:.75,
+  decaySeconds:1.3,decayVariation:.1,
+  maintenance:.86,
   sink:.405,sinkVariation:.055,
   sag:.074,sagVariation:.019,
   clearSeconds:.4,
@@ -44,11 +44,15 @@ export function restored(d:Design):Design{
 // Step one tilts the first corner. On the following beats its footing,
 // roof, wall and deck fail, followed by the three neighbouring bays.
 const fallBeats=[.61,.69,.75,.795,.838,.88,.92,.96]
-export type CollapseMode='mixed'|'off'|'original'|'all'
-export function lifePlan(d:Design,buildSeconds=timing.buildSeconds,clearSeconds=0,mode:CollapseMode='off'){
+// The phase sheet holds through weathering, then gives way one bay
+// at a time. Keep the far half standing even at maximum decay.
+const partialBeats=[.76,.79,.82,.85,.90,.93,.96,.99]
+export type CollapseMode='mixed'|'off'|'original'|'all'|'partial'
+export function lifePlan(d:Design,buildSeconds=timing.buildSeconds,clearSeconds=0,mode:CollapseMode='off',together=false){
   clearSeconds=clamp(clearSeconds,0,2)
   buildSeconds=clamp(buildSeconds,.5,2)
-  const tailLimit=timing.maxSeconds-buildSeconds
+  const livedEnd=buildSeconds+timing.livedSeconds
+  const clearAt=livedEnd+timing.decaySeconds
   const parts=d.parts.filter(p=>!p.hidden)
   const layout=resolve(d)
   const ruin=d.family==='Ruins'&&parts.some(p=>p.loss>=.12||p.gaps>=.1)
@@ -70,35 +74,57 @@ export function lifePlan(d:Design,buildSeconds=timing.buildSeconds,clearSeconds=
   const startScale=spread(delays,.50),endScale=spread(offsets,.46)
   let start=.045,end=1-offsets.reduce((a,b)=>a+b,0)*endScale
   const rooms=parts.map((p,i)=>{
-    if(i){start+=delays[i-1]*startScale;end+=offsets[i-1]*endScale}
+    if(i&&!together){start+=delays[i-1]*startScale;end+=offsets[i-1]*endScale}
     const noise=random(d.seed,'age/'+p.id)
-    const tail=Math.min(timing.decaySeconds,tailLimit-timing.decayVariation)+timing.decayVariation*(2*noise()-1)
+    const tail=timing.decayVariation*(2*noise()-1)
     const sinkLimit=timing.sink+timing.sinkVariation*(2*noise()-1)
     const frame=layout.frames.get(p.id)!
     const rooftop=p.dock==='above'||p.foot==='none'&&p.y>1.4
     const loads=cornerLoads(frame,d.seed,sinkLimit,layout.ground)
     const direction=fallDirection(frame,loads)
-    const extent=collapse?4:partial&&(i===0||random(d.seed,'wing/'+p.id)()<.23)?
+    const extent=mode==='partial'?(i===0?2:1):collapse?4:partial&&(i===0||random(d.seed,'wing/'+p.id)()<.23)?
       (random(d.seed,'edge/'+p.id)()<.24?2:1):0
     const fall=extent?{...direction,extent,
       bands:frame.base.map(([x,,z])=>fallBand(direction,x,z)),
     }:undefined
-    const finish=i===parts.length-1?buildSeconds:end*buildSeconds
-    const speed=1/(buildSeconds-finish+tail)
+    const finish=together||i===parts.length-1?buildSeconds:end*buildSeconds
+    const speed=1/(clearAt-finish+(together?0:tail))
     const scar=noise()*Math.PI*2,exposed=noise()*.1-.05
     // Use the authored roof sag as extra headroom, without starting bent.
     const sagLimit=timing.sag+timing.sagVariation*(noise()*2-1)+Math.min(.075,p.sag*.25)
     return {id:p.id,name:p.name,round:roundRoom(p),roofed:p.roof!=='none'||(ruin&&i===0),
       start:start*buildSeconds,end:finish,speed,sinkLimit,loads,direction,rooftop,fall,scar,exposed,sagLimit}
   })
-  const clearAt=Math.max(...rooms.map(r=>r.end+1/r.speed))
-  return {rooms,buildSeconds,clearAt,clearSeconds,collapse,duration:clearAt+clearSeconds,seed:d.seed}
+  // Keep the seeded offsets between rooms, anchoring the last one to
+  // the same clearing time in every film, without a hold at the end.
+  const latest=Math.max(...rooms.map(r=>r.end+1/r.speed))
+  for(const r of rooms)r.speed=1/(1/r.speed+clearAt-latest)
+  const slips=[.75,.86,.96].map(t=>rooms.map(r=>
+    weather((buildSeconds+timing.livedSeconds*t-r.end)*r.speed)))
+  return {rooms,slips,buildSeconds,livedEnd,clearAt,clearSeconds,collapse,beats:mode==='partial'?partialBeats:fallBeats,duration:clearAt+clearSeconds,seed:d.seed}
 }
 export type Plan=ReturnType<typeof lifePlan>
+
+// At half clearance all remaining walls hit the ground. Stop just
+// short of that threshold, with the roof down and walls buckling.
+export function housePhases(plan:Plan){
+  const {buildSeconds,livedEnd,clearAt}=plan
+  const start=plan.rooms[0].start
+  const construction=(fraction:number)=>start+(buildSeconds-start)*fraction
+  return [
+    construction((buildAt.posts+buildAt.Structure)/2),
+    construction((buildAt.Windows+buildAt.Cladding)/2),
+    buildSeconds+(livedEnd-buildSeconds)*.55,
+    livedEnd+(clearAt-livedEnd)*.82,
+    livedEnd+(clearAt-livedEnd)*.92,
+    clearAt+plan.clearSeconds*.49,
+  ]
+}
 // A single curve for repairs, wet timber and structural losses. Its slope
 // increases throughout the life of the house, including the maintained years.
 export function weather(age:number){
-  return age*(1-timing.acceleration*(1-age))
+  // Age advances linearly. Most damage happens late in the occupied years.
+  return .42*age+.58*age**4
 }
 export function stateAt(plan:Plan,time:number){
   const ruined=time>=plan.clearAt
@@ -107,7 +133,7 @@ export function stateAt(plan:Plan,time:number){
   // Roof, walls, then piers. Keep loading the weak side between removals
   // until the floor comes away. Never stretch a post or lower the whole lot.
   const givingWay=Math.floor(12*clamp(clearing/.625)+1e-8)/12
-  const rooms=plan.rooms.map(p=>{
+  const rooms=plan.rooms.map((p,i)=>{
     const built=clamp((time-p.start)/(p.end-p.start))
     const age=ruined?1:clamp((time-p.end)*p.speed)
     const decay=weather(age)
@@ -116,14 +142,21 @@ export function stateAt(plan:Plan,time:number){
     let settle=0
     for(const [at,load] of buildingLoads)if(built>=at)settle=load
     for(const beat of wearBeats)if(decay>=beat)settle=beat===lastBeat?1:.22+.78*beat/lastBeat
+    // The worn siding and shakes give way in three increasingly deep
+    // slips. Spend some of the final settlement early, without extra sink.
+    let load=0
+    if(decay>=plan.slips[0][i])load=.045
+    if(decay>=plan.slips[1][i])load=.115
+    if(decay>=plan.slips[2][i])load=.22
+    settle+=load*(1-settle)
     // Slow slips already happen beneath the repairs. A rotten sill gives
     // way rapidly as the final boards and bracing disappear.
     const failure=clamp((settle-.38)/.62)**1.7+.68*clamp((settle-.8)/.2)**2+1.38*givingWay**1.4
     const sag=p.sagLimit*clamp((settle-.10)/.90)+.20*failure
     let step=0
-    if(p.fall)while(step<fallBeats.length&&decay>=fallBeats[step])step++
+    if(p.fall)while(step<plan.beats.length&&decay>=plan.beats[step])step++
     const {corners,center}=settlementAt(p.loads,settle,failure,step,p.fall)
-    const collapse=plan.collapse&&step===fallBeats.length
+    const collapse=plan.collapse&&step===plan.beats.length
     return {...p,built,age,decay,settle,sag,corners,center,failure,step,collapse}
   })
   // Ground cover follows the house. Trees have a separate site clock.
@@ -146,7 +179,7 @@ const buildingLoads=[
 ]
 const roofLoss=Array.from({length:16},(_,i)=>.21+(.99-.21)*i/16)
 const lastBeat=.987
-export const repairBeats=[.06,.17,roofLoss[1],roofLoss[4],roofLoss[6]].filter(beat=>beat<weather(timing.maintenance))
+const repairBeats=[.06,.17,roofLoss[1],roofLoss[4],roofLoss[6]].filter(beat=>beat<weather(timing.maintenance))
 // Keep the panes until late in the same weathering curve. Leave a few
 // beats of open sills before the window coverings appear.
 export const glassOut=roofLoss[12]
@@ -264,7 +297,21 @@ export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
     const band=fallBand(fall,x/(limit-begin),z/(limit-begin))
     for(let j=first;j<end;j++)pieces[j].fallAt=band<fall.extent?band+5:Infinity
   }
-  if(!glass)limitUnsupportedRoof(batch,pieces,plan)
+  if(!glass){
+    // Bring forward a handful of failing outer boards, leaving load-bearing
+    // timbers in place. The same beats drive corner settlement above.
+    const boards=pieces.filter((p,i)=>
+      (p.stage==='Cladding'||p.stage==='Roof')&&p.lost<1&&!p.tarp&&!p.roofTarp&&
+      !batch.rafters.has(i)&&!batch.uprights.has(i)&&!batch.plates.has(i)&&
+      !batch.braces.has(i)&&!batch.infill.has(i)&&!batch.flues.has(i)&&
+      batch.surface[3*p.start+1]===0&&batch.surface[3*p.start+2]>.75)
+    boards.sort((a,b)=>b.rot-a.rot)
+    for(let i=0;i<Math.min(6,boards.length);i++){
+      const p=boards[i]
+      p.lost=Math.min(p.lost,plan.slips[i%plan.slips.length][p.room])
+    }
+    limitUnsupportedRoof(batch,pieces,plan)
+  }
   for(const i of batch.roofTarps)repairRoof(batch,pieces,pieces[i])
   return pieces
 }

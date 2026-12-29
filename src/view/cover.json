@@ -1,0 +1,23 @@
+{
+  "paper": {
+    "background": "#907b65",
+    "simulationSpeed": 2,
+    "sun": 75,
+    "fill": 22,
+    "shadows": 69,
+    "terrain": true,
+    "speed": 0,
+    "intensity": 0,
+    "fade": true,
+    "bottomY": -0.6,
+    "bottomOpacity": 89,
+    "topY": 1.95,
+    "topOpacity": 0,
+    "stove": true,
+    "stoveStrength": 100,
+    "stoveRadius": 3.2
+  },
+  "lighting": "ao",
+  "monochrome": false,
+  "orbit": false
+}
