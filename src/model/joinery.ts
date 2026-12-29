@@ -19,6 +19,10 @@ export const light:Surface=[0.56,0,0.4]
 export const stain=(s:Surface,k:number):Surface=>[s[0]*k,s[1],s[2]]
 export const stages = ['Footings','Floors','Structure','Cladding','Windows','Details','Roof'] as const
 export type Stage = typeof stages[number]
+export type Flight={
+  id:string,landing:P,out:P,across:P,kind:'steps'|'ladder'|'ramp'
+  style:'plain'|'wide'|'dogleg'|'suspended'
+}
 
 // A weathered finish alone (including the Worn preset) still has working
 // windows. Once boards or posts start failing, the whole room loses its glass.
@@ -36,6 +40,19 @@ export class Batch {
    * between unlike roofs, without storing a separate mesh for every piece. */
   ends:number[]=[]
   // Piece indices in ends, shared by the editor and the decay sequence.
+  readonly furnishings=new Set<number>()
+  readonly furnitureGroups:{first:number,end:number}[]=[]
+  readonly rigid=new Map<number,number>()
+  readonly hanging=new Set<number>()
+  // A stove or kettle can tip over, but its handles and doors go with it.
+  bind(emit:()=>void){
+    this.endPiece()
+    const first=this.ends.length
+    emit()
+    this.endPiece()
+    if(this.ends.length>first)this.rigid.set(first,this.ends.length)
+  }
+  readonly embers=new Set<number>()
   readonly muntins=new Set<number>()
   readonly painted=new Set<number>()
   readonly tarps=new Set<number>()
@@ -50,14 +67,19 @@ export class Batch {
   readonly decking=new Set<number>()
   readonly stringers=new Set<number>()
   readonly treads=new Set<number>()
+  adaptive=false
+  readonly bearings:P[]=[]
+  readonly flights:Flight[]=[]
+  readonly stairRuns:{start:number,end:number,top:P,foot:P}[]=[]
   readonly rails=new Set<number>()
   readonly infill=new Set<number>()
-  mark(tag:'muntins'|'painted'|'tarps'|'roofTarps'|'flues'|'braces'|'rafters'|'plates'|'uprights'|
+  mark(tag:'furnishings'|'hanging'|'embers'|'muntins'|'painted'|'tarps'|'roofTarps'|'flues'|'braces'|'rafters'|'plates'|'uprights'|
     'piles'|'joists'|'decking'|'stringers'|'treads'|'rails'|'infill',emit:()=>void){
     this.endPiece()
     const start=this.ends.length
     emit()
     this.endPiece()
+    if(tag==='furnishings'&&this.ends.length>start)this.furnitureGroups.push({first:start,end:this.ends.length})
     for(let i=start;i<this.ends.length;i++)this[tag].add(i)
   }
   endPiece(){if(this.count&&this.ends.at(-1)!==this.count)this.ends.push(this.count)}
@@ -104,7 +126,7 @@ export class Batch {
   }
 }
 export type Rock = {p:P; size:P; yaw:number; type:string; id:string}
-export type Prop = {p:P; scale:number; yaw:number; type:string; id:string}
+export type Prop = {p:P; scale:number; yaw:number; type:string; id:string; tilt?:number; tone?:number}
 export function output(){
   return {solid:new Batch(16384),panes:new Batch(512),rocks:[] as Rock[],props:[] as Prop[],smoke:[] as P[],pieces:0}
 }
@@ -201,8 +223,8 @@ export class Carpenter {
     }
   }
   /** A two-sided sheet. Clip each fold like any other stock and keep the
-   * whole tarp together so it arrives in a single step. */
-  cloth(rows:P[][],surface:Surface,tag:'tarps'|'roofTarps'='tarps'){
+   * whole sheet together so it arrives in a single step. */
+  cloth(rows:P[][],surface:Surface,tag:'tarps'|'roofTarps'|'infill'='tarps'){
     const cuts=this.cuts()
     this.out.solid.mark(tag,()=>{
       for(let i=1;i<rows.length;i++)for(let j=1;j<rows[i].length;j++){

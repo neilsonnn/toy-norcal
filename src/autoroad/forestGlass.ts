@@ -1,10 +1,9 @@
 import {
   Color, CubeCamera, CubeTexture, DirectionalLight, ImageLoader, Mesh, Scene, SRGBColorSpace, WebGLCubeRenderTarget,
-  Vector2, type BufferGeometry, type Group, type OrthographicCamera, type WebGPURenderer,
+  Vector2, type BufferGeometry, type Group, type Node, type OrthographicCamera, type WebGPURenderer,
 } from 'three/webgpu'
-import { attribute, cubeTexture, float, mix, positionWorld, reflectVector, vec3 } from 'three/tsl'
+import { attribute, cubeTexture, float, positionWorld, reflectVector, vec3 } from 'three/tsl'
 import { sunDirection, type Placement } from './layout'
-import type { ReflectionProbe } from './materials'
 import forestUrl from './forest-cube.png'
 
 // One packed assembly can contain a wooden frame and multiple panes.
@@ -45,12 +44,13 @@ export function reflectedGrove() {
         const angle = Math.PI / 3 + (i + (j + 0.15 + 0.7 * random()) / count) * Math.PI / 4
         const radius = clearingRadius + 7.2 * row + random() * 2.8
         const pine = random() < 0.38
-        const name = pine ? 'Pine_B_M1' : random() < 0.5 ? 'Broadleaf_M1' : 'Broadleaf_M2'
+        const name = pine ? 'Pine_B_M1' : row === 0 ? 'Broadleaf_XL1' : 'Broadleaf_L1'
+        const size = pine ? 1 : (13.8 + 1.9 * random()) / (row === 0 ? 19.41 : 18.13)
         const tall = row === 2 && j === i % 3
         trees.push({
           name, x: Math.sin(angle) * radius, z: Math.cos(angle) * radius,
           y: -12.6 + 4.7 * row - 2.4 * random(), yaw: 2 * Math.PI * random(),
-          scale: 0.83 + 0.21 * row + 0.32 * random() + (tall ? 0.57 : 0),
+          scale: size * (0.83 + 0.21 * row + 0.32 * random() + (tall ? 0.57 : 0)),
         })
       }
     }
@@ -86,7 +86,8 @@ export function makeGlassProbe(house: Group, landscape: (trees: Placement[]) => 
   const buffer = new Vector2()
   const probe = new CubeCamera(0.1, 60, target)
   const woods = new Scene()
-  woods.background = new Color(0xf0f0f0)
+  const skyColor = new Color(0xf0f0f0)
+  woods.background = skyColor
   const sun = new DirectionalLight(0xffffff, 2 * Math.PI)
   sun.position.set(...sunDirection)
   woods.add(sun)
@@ -110,7 +111,7 @@ export function makeGlassProbe(house: Group, landscape: (trees: Placement[]) => 
     })
     target.dispose()
   }
-  return { reflection: forestReflection(target.texture), capture, dispose }
+  return { reflection: forestReflection(target.texture), sky: target.texture, skyColor, capture, dispose }
 }
 
 // Calvino's ForestSkybox is a horizontal cross. Decode the single source
@@ -128,6 +129,8 @@ export async function loadForestProbe() {
   cube.addEventListener('dispose', () => faces.forEach(face => face.close()))
   return cube
 }
+
+export type ReflectionProbe = (strength: Node) => Node
 
 // With an orthographic camera all the view rays on a flat pane are parallel.
 // Intersect them with the parallax sphere so the different points on a
@@ -148,10 +151,10 @@ export function forestReflection(cube: CubeTexture, preview = false): Reflection
   // once so the green foliage and redwood keep their hue through the glass.
   const radiance = live ? forest.mul(29) : vec3(gray.mul(103).div(gray.mul(6).add(1)))
   const glass = attribute('_glass', 'float')
-  return (sky, strength) => {
+  return strength => {
     const light = radiance.mul(strength)
     // Preserve the gaps in the canopy even at a glancing angle.
     const brightness = light.dot(vec3(0.2126, 0.7152, 0.0722))
-    return mix(vec3(sky), light.div(brightness.add(1)), glass)
+    return light.div(brightness.add(1)).mul(glass)
   }
 }

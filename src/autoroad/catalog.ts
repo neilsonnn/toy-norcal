@@ -28,7 +28,7 @@ export async function loadKit(signal: AbortSignal, url = roomsUrl) {
   return new Map(parts.map(mesh => [mesh.name, mesh.geometry]))
 }
 
-export async function loadModels(signal: AbortSignal, pack: 'collection' | 'large-trees' = 'collection'): Promise<Model[]> {
-  const meshes = await readPack(pack === 'collection' ? collectionUrl : largeTreesUrl, signal)
-  return meshes.map(mesh => ({ name: mesh.name, geometry: mesh.geometry, family: mesh.userData.family }))
+export async function loadModels(signal: AbortSignal): Promise<Model[]> {
+  const packs = await Promise.all([collectionUrl, largeTreesUrl].map(url => readPack(url, signal)))
+  return packs.flat().map(mesh => ({ name: mesh.name, geometry: mesh.geometry, family: mesh.userData.family }))
 }

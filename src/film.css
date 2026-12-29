@@ -1,7 +1,13 @@
 :root {
   font: 11px/1.4 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  color: #32312d;
-  background: #f7f7f5;
+  --ink: #32312d;
+  --paper: #f7f7f5;
+  color: var(--ink);
+  background: var(--paper);
+}
+:root.dark {
+  --ink: #f7f7f5;
+  color-scheme: dark;
 }
 body {
   margin: 0;
@@ -12,41 +18,88 @@ body {
   grid-template-columns: minmax(0,1fr);
 }
 main {position:relative}
-canvas {display:block;width:100%;height:100%;pointer-events:none}
+canvas {display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas:active {cursor:grabbing}
 p {position:absolute;inset:50% 0 auto;margin:0;text-align:center}
-footer {padding:0 max(16px,3vw) max(18px,env(safe-area-inset-bottom))}
-#caption {white-space:pre;text-align:center;margin:0 0 14px}
-nav {
-  display:flex;
-  position:relative;
-  width:fit-content;
-  max-width:100%;
-  margin:auto;
-  padding:3px 0;
-  gap:clamp(4px,.65vw,12px);
-  overflow-x:auto;
-  scrollbar-width:none;
-  overscroll-behavior-x:contain;
-}
-nav::-webkit-scrollbar {display:none}
 button {
-  flex:none;
-  position:relative;
-  width:clamp(62px,5.3vw,86px);
-  padding:0 0 5px;
+  padding:0;
   border:0;
   background:none;
   color:inherit;
   cursor:pointer;
   font:inherit;
-  opacity:.54;
+  min-height:44px;
+  touch-action:manipulation;
 }
-button img {display:block;width:100%;aspect-ratio:538/430;mix-blend-mode:multiply}
-button:hover,button:focus-visible,button[aria-current] {opacity:1}
-button:focus-visible {outline:1px solid;outline-offset:-1px}
-button[aria-current]::after {content:"";position:absolute;inset:auto 12% 0;height:1px;background:currentColor}
+button:focus-visible {outline:1px solid;outline-offset:-3px}
+#paper {
+  position:fixed;
+  inset:auto max(14px,env(safe-area-inset-right)) calc(50px + max(12px,env(safe-area-inset-bottom))) auto;
+  box-sizing:border-box;
+  width:min(272px,calc(100vw - 28px));
+  max-height:calc(100dvh - 76px - env(safe-area-inset-bottom) - env(safe-area-inset-top));
+  overflow:auto;
+  margin:0;
+  padding:4px 16px;
+  border:1px solid color-mix(in srgb,currentColor 27%,transparent);
+  background:var(--paper);
+  color:var(--ink);
+  font:inherit;
+}
+.swatches {display:flex;justify-content:space-between;margin-bottom:6px}
+.swatches button {display:flex;align-items:center;gap:6px}
+.swatches button::before {
+  content:"";width:13px;height:13px;background:var(--swatch);
+  border:1px solid #8888;border-radius:50%;
+}
+.swatches button[aria-pressed=true]::before {outline:1px solid currentColor;outline-offset:2px}
+#paper label {display:grid;grid-template-columns:10ch 1fr 7ch;align-items:center;gap:6px;min-height:34px}
+#paper label.global-speed {grid-template-columns:12ch 1fr 6ch;padding-block:4px;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+#paper output {text-align:right;font-variant-numeric:tabular-nums}
+#paper input {accent-color:var(--ink);color:inherit;cursor:pointer;min-width:0;width:100%;margin:0;height:28px}
+#paper input[type=color] {background:none;border:none;padding:0}
+.lighting,.options {display:flex;align-items:center}
+.lighting span {flex:1}
+.lighting button {width:40px}
+.options {justify-content:space-between}
+.effect > button {display:flex;align-items:center;justify-content:space-between;width:100%;min-height:36px}
+.effect > div {padding-bottom:6px}
+.effect,.options {border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+#paper :is(.lighting,.options) button[aria-pressed=true] {text-decoration:underline;text-underline-offset:4px}
+footer {
+  position:relative;
+  padding-bottom:max(12px,env(safe-area-inset-bottom));
+}
+nav {display:flex;align-items:center;justify-content:center}
+nav button {flex:0 0 44px;font-size:13px}
+#caption {
+  width:36ch;
+  min-width:0;
+  text-align:center;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.tools {
+  display:flex;
+  position:absolute;
+  top:0;
+  right:max(10px,env(safe-area-inset-right));
+}
+.tools button {display:grid;place-items:center;width:44px}
+.tools svg {padding:5px;border-radius:50%}
+#orbit[aria-pressed=true] svg,body:has(#paper:popover-open) #settings svg {
+  background:var(--ink);
+  color:var(--paper);
+}
+@media (hover:hover) {
+  button:hover {opacity:.64}
+}
+@media(max-width:540px) {
+  footer {display:flex;align-items:center;padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}
+  nav {flex:1;min-width:0}
+  .tools {position:static}
+}
 @media(max-height:500px) {
-  #caption {margin-bottom:3px}
-  footer {padding-bottom:5px}
-  button {width:48px}
+  footer {padding-bottom:env(safe-area-inset-bottom)}
 }

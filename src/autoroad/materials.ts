@@ -4,8 +4,8 @@ import {
   TextureLoader, SRGBColorSpace, type Node, type ShadowNodeMaterial, type Texture,
 } from 'three/webgpu'
 import {
-  Fn, attribute, float, mix, normalGeometry, normalMap as normalMapNode, normalView, normalWorld,
-  positionGeometry, positionLocal, positionViewDirection, reflectVector, texture, uniform, uv, varying, vec2, vec3, vec4,
+  Fn, attribute, float, mix, normalGeometry, normalMap as normalMapNode,
+  positionGeometry, positionLocal, texture, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { Palette } from './palette'
 import type { Canopy } from './canopy'
@@ -16,7 +16,6 @@ import needlesNormalURL from './pine-normal.webp'
 import gustURL from './gust.webp'
 
 type Value = Node
-export type ReflectionProbe = (daylight: Value, strength: Value) => Value
 
 // Nature Shaders uses a smoothed triangle wave for all four octaves.
 function wave(phase: Value) {
@@ -44,7 +43,8 @@ function youngTree(offset: Value, base: Value, weights: Value, growth: Value) {
   // The shoot emerges at ground level. Vertical growth leads the side
   // branches, whose spread and wind load fill in as the trunk gets taller.
   const shoot = growth.mul(growth.oneMinus().mul(0.78).add(1))
-  const spread = folded.add(young.mul(0.095)).oneMinus().mul(growth)
+  // Keep a full crown on the early steps, including on a short sapling.
+  const spread = folded.mul(0.45).add(young.mul(0.05)).oneMinus().mul(growth.sqrt())
   const y = offset.y.mul(leader.oneMinus()).add(offset.xz.length().mul(folded).mul(0.21)).mul(shoot)
   return { point: vec3(offset.x.mul(spread), y, offset.z.mul(spread)), wind: leader.oneMinus().mul(shoot) }
 }
@@ -55,7 +55,7 @@ function leafFill(growth: Value) {
   const w = attribute('_wind', 'vec4')
   const base = attribute('treeBase', 'vec4')
   const bud = w.x.mul(13.17).add(w.z.mul(6.57)).add(w.w.mul(27.31)).add(base.x).sub(base.z).fract()
-  const fullness = growth.mul(0.23).add(0.77)
+  const fullness = growth.mul(0.54).add(0.46)
   return varying(w.y.greaterThan(0).select(fullness.step(bud), float(1)))
 }
 
@@ -112,35 +112,8 @@ function treeMotion(time: Value, noise: Texture, breeze: Value, growth?: Value) 
   })()
 }
 
-// Project the three ambient bands of Autoroad's gradient onto diffuse normals.
-// These are the first three bands of the clamped-cosine convolution.
-const ambient = Fn(() => {
-  const sky = 0, equator = 0.1509434, ground = 0.75
-  const y = normalWorld.y
-  const second = y.mul(y).mul(1.5).sub(0.5)
-  return float(equator).add(y.mul((sky - ground) / 3))
-    .add(second.mul(0.15625).add(0.5).mul((sky + ground) / 2 - equator)).mul(0.5)
-})
-
 export const groveStone = { gray: new Color().setScalar(0.5754717).convertSRGBToLinear().r, roughness: 0.5 }
 const groundGray = new Color().setScalar(0.748).convertSRGBToLinear().r
-
-// Approximate the sky probe separately from the three diffuse bands. Use
-// Sky.mat's exposure and tint in monochrome, then the URP dielectric
-// environment BRDF and Autoroad's 0.5 reflection intensity.
-export function indirectDaylight(gray: Value, roughness: Value, metal: Value = float(0), reflect?: ReflectionProbe) {
-  const ground = new Color(0.369, 0.349, 0.341).convertSRGBToLinear()
-  const groundLuma = ground.r * 0.2126 + ground.g * 0.7152 + ground.b * 0.0722
-  const sky = new Color().setScalar(0.5).convertSRGBToLinear()
-  const blur = roughness.max(0.01)
-  const upper = reflectVector.y.smoothstep(blur.negate(), blur)
-  const daylight = mix(float(groundLuma), float(sky.r), upper).mul(1.3)
-  const fresnel = normalView.dot(positionViewDirection).saturate().oneMinus().pow(4)
-  const strength = fresnel.mul(blur.oneMinus()).add(mix(float(0.04), gray, metal)).div(blur.pow(4).add(1)).mul(0.5)
-  const specular = daylight.mul(strength)
-  const diffuse = ambient().mul(gray).mul(metal.oneMinus()).mul(0.96)
-  return vec3(diffuse.add(reflect ? reflect(specular, strength) : specular))
-}
 
 // The first trees in the wind have charred bark and sparse crowns.
 // Only the leaves emit light, including on those smaller trees.
@@ -193,11 +166,12 @@ export async function makeMaterials(forestTime?: Value, palette?: Palette) {
   for (const map of [leaves, needles, gust]) map.colorSpace = SRGBColorSpace
 
   const elapsed = uniform(0), breeze = uniform(1)
-  // Each root has its own growth rate and birth time in playback seconds.
-  // Even the quickest crown takes more than a dozen houses to open.
-  const base = attribute('treeBase', 'vec4')
-  const span = base.x.mul(2.37).add(base.z.mul(1.39)).fract().mul(30).add(42)
-  const maturity = forestTime?.sub(attribute('treeBirth', 'float')).div(span).saturate()
+  // The site trees keep their leaves after five growth steps. A zero span
+  // keeps the reflected forest fully grown. Wind runs on its own clock.
+  const life = attribute('treeLife', 'vec2')
+  const age = forestTime?.sub(life.x).div(life.y.max(0.01)).saturate()
+  const growth = age?.div(0.64).saturate().mul(5).floor().mul(0.16).add(0.2)
+  const maturity = growth && life.y.greaterThan(0).select(growth, float(1))
   function tree(atlas: Texture, normalMap: Texture, canopy?: Canopy) {
     const material = new MeshStandardNodeMaterial({ roughness: 0.83, side: DoubleSide, normalMap, alphaTest: 0.5 })
     material.normalScale.setScalar(0.55)
@@ -217,14 +191,12 @@ export async function makeMaterials(forestTime?: Value, palette?: Palette) {
     material.positionNode = canopy
       ? canopy.pose(positionLocal, attribute('treeBase', 'vec4'), attribute('joints', 'vec4'))
       : treeMotion(float(elapsed), gust, float(breeze).mul(windStrength), maturity)
-    Object.assign(material, { emissiveNode: diffuse.mul(ambient()).add(emission) })
+    if (canopy) material.emissiveNode = emission
     return material
   }
   function solid(gray: number, roughness: number) {
     const color = new Color().setScalar(gray)
-    const surface = new MeshStandardNodeMaterial({ color, flatShading: true, roughness })
-    surface.emissiveNode = indirectDaylight(float(color.r), float(roughness))
-    return surface
+    return new MeshStandardNodeMaterial({ color, flatShading: true, roughness })
   }
   const surfaces = {
     broadleaf: tree(leaves, leavesNormal), pine: tree(needles, needlesNormal),

@@ -1,6 +1,6 @@
 import { DoubleSide, FrontSide, MeshStandardNodeMaterial,type Node } from 'three/webgpu'
 import { attribute, float, mix, normalView, positionViewDirection, positionWorld, vec3, vec4 } from 'three/tsl'
-import { indirectDaylight, type ReflectionProbe } from './materials'
+import type { ReflectionProbe } from './forestGlass'
 import type { Basin } from './layout'
 import type { Palette } from './palette'
 
@@ -44,6 +44,12 @@ export function propMaterial(instanced = false, lake?: Basin, reflect?: Reflecti
   material.colorNode = vec3(gray).mul(tint)
   material.metalnessNode = surface.y
   material.roughnessNode = roughness
-  material.emissiveNode = indirectDaylight(gray, roughness, surface.y, reflect).mul(tint)
+  if (reflect) {
+    // Only the captured forest contributes a reflection between direct lights.
+    const blur = roughness.max(0.01)
+    const fresnel = normalView.dot(positionViewDirection).saturate().oneMinus().pow(4)
+    const strength = fresnel.mul(blur.oneMinus()).add(mix(float(0.04), gray, surface.y)).div(blur.pow(4).add(1)).mul(0.5)
+    material.emissiveNode = reflect(strength).mul(tint)
+  }
   return material
 }

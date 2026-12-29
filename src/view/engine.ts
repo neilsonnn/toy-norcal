@@ -1,10 +1,13 @@
 import {
   BasicShadowMap, BufferAttribute, Color, DirectionalLight, Group, Mesh, MeshBasicMaterial, OrthographicCamera, PlaneGeometry,
-  Raycaster, Scene, ShadowNodeMaterial, Vector2, Vector3, WebGPURenderer,
+  HemisphereLight, PointLight, Raycaster, Scene, ShadowNodeMaterial, Vector2, Vector3, Vector4, WebGPURenderer, type Node,
 } from 'three/webgpu'
-import {float,uniform} from 'three/tsl'
+import {attribute,float,fog,mix,positionLocal,positionWorld,uniform,vec3} from 'three/tsl'
+import type {Paper} from './paper'
+import {terrainPose,rollingGrade,type TerrainSettings} from '../model/terrain'
+import {adaptiveStairs} from './stairs'
 import {makePalette} from '../autoroad/palette'
-import {setFinish} from './finish'
+import {decayDarkening,setFinish} from './finish'
 import {makeGI,type LightingMode} from './gi'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { loadKit, loadModels } from '../autoroad/catalog'
@@ -23,7 +26,7 @@ import {displaced,fallBand,supportField} from '../model/settlement'
 import { stages } from '../model/joinery'
 import type {sharedSite} from '../model/sharedSite'
 import { siteField } from '../model/siteField'
-import { rad,type P } from '../model/math'
+import { clamp,rad,random,type P } from '../model/math'
 import { boards, installers } from './meshes'
 import type {Handle} from '../model/direct'
 import {anchors,type Anchors} from './anchors'
@@ -60,6 +63,16 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   const scene=new Scene()
   const background=new Color(paper)
   scene.background=background
+  // The ramp follows the deformed geometry in world space. Only the main
+  // scene receives it, so reflected trees aren't tinted a second time.
+  const paperColor=uniform(background)
+  const ramp=uniform(new Vector4())
+  const fadeAt=(y:Node)=>mix(ramp.z,ramp.w,y.sub(ramp.x).mul(ramp.y).saturate())
+  const fade=fadeAt(positionWorld.y)
+  // Blend the two endpoints by opacity: black at the base, paper above.
+  // A transparent top must not introduce any paper into the darkening.
+  const paperWeight=positionWorld.y.sub(ramp.x).mul(ramp.y).saturate().mul(ramp.w)
+  scene.fogNode=fog(paperColor.mul(paperWeight.div(fade.max(.00001))),fade)
   const camera=new OrthographicCamera(-1,1,1,-1,0.08,500)
   let indirect:ReturnType<typeof makeGI>|undefined,lightMode:LightingMode='ao'
   const controls=new OrbitControls(camera,canvas)
@@ -69,21 +82,23 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   controls.maxPolarAngle=Math.PI*0.498
   controls.screenSpacePanning=true
   controls.zoomToCursor=true
-  const floor=new Mesh(new PlaneGeometry(640,640),new ShadowNodeMaterial({opacity:0.55}))
+  const defaultShadow=.55
+  const plane=new PlaneGeometry(640,640).rotateX(-Math.PI/2)
+  const floor=new Mesh(plane,new ShadowNodeMaterial({opacity:defaultShadow,fog:false}))
+  floor.matrixAutoUpdate=false
   floor.receiveShadow=true
   floor.renderOrder=-1
   scene.add(floor)
-  // The paper-coloured shadow catcher is transparent. Write depth just below
-  // it during settlement so the buried ends of the framing really disappear.
-  const grade=new Mesh(floor.geometry,new MeshBasicMaterial({colorWrite:false}))
-  grade.position.z=-.008
+  // The depth-only plane hides the buried ends of the posts.
+  const sunDir=new Vector3()
+  const grade=new Mesh(plane,new MeshBasicMaterial({fog:false,colorWrite:false}))
+  grade.position.y=-.008
   grade.renderOrder=-5
   grade.visible=false
   floor.add(grade)
   const sun=new DirectionalLight(0xffffff,2*Math.PI)
   sun.castShadow=true
-  const sunDir=new Vector3()
-  const px=mobile?2048:4096
+  const px=mobile?3072:5120
   sun.shadow.mapSize.set(px,px)
   renderer.shadowMap.enabled=true
   renderer.shadowMap.type=BasicShadowMap
@@ -98,32 +113,54 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     // The trees in the reflection and the editor start fully grown.
     for(const mesh of group.children)if(mesh instanceof Mesh){
       const g=mesh.geometry
-      g.setAttribute('treeBirth',new BufferAttribute(new Float32Array(g.attributes.position.count).fill(-90),1))
+      g.setAttribute('treeLife',new BufferAttribute(new Float32Array(g.attributes.position.count*2),2))
     }
     return group
   }
   const probe=makeGlassProbe(house,grove,mobile?1088:1792)
   const solidMaterial=propMaterial(false,undefined,undefined,palette),paneMaterial=propMaterial(false,undefined,probe.reflection)
-  const installer=installers(models,kit,assets,grove,materials.elapsed,palette)
+  const ember=uniform(0)
+  const stoveLight=new PointLight(0xff772d,0,3.2,1.82)
+  let stovePower=1
+  const skyTint=0xfff5ec,groundTint=0xe3c2a5
+  const windowLight=new HemisphereLight(skyTint,groundTint,0)
+  const hot=attribute('_finish','float').equal(5).select(float(ember),0)
+  solidMaterial.emissiveNode=vec3(3.5,.45,.02).mul(hot)
+  const terrain=rollingGrade(),slope=uniform(new Vector2())
+  const localSlope=uniform(new Vector2()),localGroundY=uniform(0)
+  const groundOffset=(x:number,z:number)=>x*localSlope.value.x+z*localSlope.value.y+localGroundY.value
+  const terrainAt=(xz:Node)=>xz.dot(slope)
+  let terrainSettings:TerrainSettings={terrain:false,intensity:0,speed:1}
+  const siteMaterial=solidMaterial.clone()
+  // Stretch only the understructure. Rubble acquires a full ground pin
+  // when it lands. This same position runs in the shadow pass.
+  const offset=positionLocal.xz.dot(localSlope).add(localGroundY).mul(attribute('_groundPin','float'))
+  siteMaterial.positionNode=positionLocal.add(vec3(0,offset,0))
+  house.add(stoveLight)
+  scene.add(windowLight)
+  let burning=false
+  const installer=installers(models,kit,assets,grove,materials.elapsed,palette,terrainAt)
   let tracing:{el:HTMLCanvasElement;layer:Layer}|undefined
   let lotOrigin:Design|undefined
   let common:ReturnType<typeof sharedSite>|undefined
+  let cabin=0
   let field:ReturnType<typeof siteField>|undefined
   let yard:ReturnType<typeof installer.plant>|undefined
   const stock=installer.objects(),ornaments=installer.objects()
   const chimney=new Group()
-  const smoke=smokeAt(chimney,new Vector3(),materials.elapsed)
+  const smoke=smokeAt(chimney,new Vector3(),materials.elapsed,fadeAt)
   house.add(stock.group,ornaments.group,chimney)
   let solid:Mesh|undefined,panes:Mesh|undefined
+  let stairs:ReturnType<typeof adaptiveStairs>|undefined
   let design:Design,b:Building,plantKey=''
   let through=stages.length-1
   let motion:Player|undefined
   let age:((frame:LifeState)=>void)|undefined
-  let activePlan:Plan|undefined
+  let activePlan:Plan|undefined,lastLife:LifeState|undefined
   let userView=false,userAction=false,adjusting=false
   let framingData:ReturnType<typeof framing>|undefined
   let baseZoom=0,dirty=2,raf=0,last=performance.now(),lastProbe=-Infinity
-  let playing=true,sleeping=false,green=true,orbitRate=0
+  let playing=true,sleeping=false,green=true,orbitRate=0,simulationSpeed=1
   const vertical=new Vector3(0,1,0)
   let thumb:((canvas:HTMLCanvasElement)=>void)|undefined
   let clearTint:(()=>void)|undefined
@@ -156,7 +193,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     camera.left=-w/2;camera.right=w/2;camera.top=h/2;camera.bottom=-h/2
     if(framingData) {
       const ratio=baseZoom?camera.zoom/baseZoom:1
-      baseZoom=Math.min(w/framingData.width*(common?.845:.929),h/framingData.height*(common?.98:.929))
+      const fitWidth=w/framingData.width,fitHeight=h/framingData.height
+      baseZoom=common ? Math.min(fitWidth*.845,fitHeight*.98)*1.35 : Math.min(fitWidth,fitHeight)*.929
       controls.minZoom=baseZoom*0.22
       controls.maxZoom=baseZoom*9
       camera.zoom=baseZoom*ratio
@@ -171,7 +209,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(!b)return
     adjusting=true
     userView=false
-    const box=framing(b,green?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,orbitRate!==0)
+    // Keep the same centre and zoom when orbit is switched on mid-film.
+    const box=framing(b,green?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,!!common||orbitRate!==0)
     framingData=box
     controls.enableDamping=false
     controls.update()
@@ -186,12 +225,15 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   function fitCurrent(){fit(controls.getAzimuthalAngle()/rad,(Math.PI/2-controls.getPolarAngle())/rad)}
   function lighting(){
     const box=b.layout.box
-    if(common)illuminate(b.layout.gradient,common.reference.lot.light,new Vector3(),21)
+    if(common)illuminate(b.layout.gradient,common.reference.lot.light,new Vector3(),24)
     else illuminate(b.layout.gradient,design.lot.light,new Vector3(...box.center),Math.max(13,Math.max(...box.size)*0.84+9))
   }
+  function pitchFloor(x:number,z:number,y=0){
+    floor.matrix.set(1,0,0,0, x,1,z,y-.003, 0,0,1,0, 0,0,0,1)
+    floor.matrixWorldNeedsUpdate=true
+  }
   function illuminate([x,,z]:number[],light:number,center:Vector3,radius:number){
-    floor.quaternion.setFromUnitVectors(new Vector3(0,0,1),new Vector3(-x,1,-z).normalize())
-    floor.position.y=-0.003
+    pitchFloor(x,z)
     sunDir.copy(sunVector(light))
     sun.target.position.copy(center)
     sun.position.copy(sun.target.position).addScaledVector(sunDir,108)
@@ -203,12 +245,18 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   }
   function remove(){
     clearTint?.()
+    stairs?.dispose()
+    stairs=undefined
     for(const m of [solid,panes])if(m){m.removeFromParent();m.geometry.dispose()}
 
   }
   function rebuild(next:Design,reset=false,fixedSite:boolean|'slope'=false,reference?:Design,timelapse?:Plan,site?:ReturnType<typeof sharedSite>):Stats {
     if(site||common)reset=site!==common
     common=site
+    // A pinch changes framing around the clearing, keeping its centre fixed.
+    controls.enablePan=controls.zoomToCursor=!site
+    cabin=site&&!reset?cabin+1:0
+    forestTime.value=cabin
     if(site)reference=site.reference
     if(!lotOrigin||(reference&&lotOrigin!==reference)||(!reference&&reset)){
       lotOrigin=reference??next
@@ -223,15 +271,26 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       draw()
       return {backend,triangles:b.triangles,pieces:b.pieces,time:performance.now()-t}
     }
-    const result=timelapse?generate(restored(next),true):generate(next)
+    const sharedFilm=!!(site&&timelapse?.clearSeconds)
+    const result=timelapse?generate(restored(next),true,sharedFilm):generate(next)
     age=undefined
     activePlan=timelapse
+    lastLife=undefined
+    if(!sharedFilm){
+      slope.value.set(0,0)
+      localSlope.value.set(0,0)
+      localGroundY.value=0
+      house.position.set(0,0,0)
+      house.quaternion.identity()
+      yard?.grade(0,0,0)
+    }
     grade.visible=!!timelapse
     if(timelapse)thumb=undefined
     remove()
     design=next
     b=result
-    solid=boards(b.solid,solidMaterial)
+    burning=false
+    solid=boards(b.solid,sharedFilm?siteMaterial:solidMaterial)
     panes=boards(b.panes,paneMaterial,true)
     if(solid)house.add(solid)
     if(panes)house.add(panes)
@@ -248,6 +307,12 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     }
     if(timelapse){
       const plan=timelapse
+      const poseFor=sharedFilm?terrainPose(result.layout,result.solid.bearings):undefined
+      const [gx,,gz]=result.layout.gradient
+      if(sharedFilm){
+        stairs=adaptiveStairs(result,plan,palette)
+        house.add(stairs.group)
+      }
       const ids=new Map(plan.rooms.map((p,i)=>[p.id,i]))
       const fixtures=plan.rooms.map(({id})=>{
         const frame=result.layout.frames.get(id)!,field=supportField(frame)
@@ -258,15 +323,46 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       const flue=b.solid.flues.values().next().value
       const first=flue===undefined?-1:flue===0?0:b.solid.ends[flue-1]
       const chimneyId=b.solid.ranges.find(r=>r.start<=first&&first<r.start+r.count)?.id
-      let cleared=-1,regrown=-1,removed=-1
+      // Precompute a resting spot per loose object. Mugs and pails fall in
+      // separate beats and stay among the timbers until the last cleanup.
+      const keepsakes=b.props.map((item,i)=>{
+        const k=ids.get(item.id)!,{direction:d,fall}=plan.rooms[k]
+        const band=fallBand(d,item.p[0],item.p[2])
+        const noise=random(plan.seed,'spill/'+i)
+        const distance=.12+.38*noise(),side=.38*(noise()-.5)
+        const x=item.p[0]+distance*d.dx+side*d.dz
+        const z=item.p[2]+distance*d.dz-side*d.dx
+        const p:P=[x,b.layout.ground(x,z)+.31*item.scale+.028,z]
+        const fallen={...item,p,tilt:1.3+.32*noise(),yaw:item.yaw+3*noise()}
+        const fail=fall&&band<fall.extent?band+4:Infinity
+        return {item,k,fallen,fail,spill:.66+.31*noise(),clear:noise()<.5?.625:.75}
+      })
+      const fire=b.interior?.hearth
+      const stoveRoom=fire?ids.get(fire.id)!:-1
+      let cleared=-1,regrown=-1,removed=-1,forestBeat=-1
       ornaments.group.visible=true
       age=frame=>{
+        lastLife=frame
         const clearing=site?1:frame.clearing
-        if(cleared!==clearing||regrown!==frame.regrowth||removed!==frame.removal){
+        const beat=Math.floor(forestTime.value*4)
+        if(cleared!==clearing||regrown!==frame.regrowth||removed!==frame.removal||forestBeat!==beat){
+          forestBeat=beat
           cleared=clearing
           regrown=frame.regrowth
           removed=frame.removal
           plant(fixedSite,cleared,regrown,removed)
+        }
+        if(poseFor){
+          const {dx,dz,height}=terrain(forestTime.value,terrainSettings)
+          const pose=poseFor(dx,dz,height)
+          house.position.set(pose.shiftX,pose.lift,pose.shiftZ)
+          house.quaternion.copy(pose.rotation)
+          localSlope.value.set(pose.localX,pose.localZ)
+          localGroundY.value=pose.localY
+          slope.value.set(dx,dz)
+          pitchFloor(gx+dx,gz+dz,pose.worldY)
+          yard?.grade(dx,dz,pose.worldY)
+          stairs?.update(frame,groundOffset,0)
         }
         timber?.(frame)
         windows?.(frame)
@@ -276,14 +372,27 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
           const band=room.fall?fallBand(room.fall,s.p[0],s.p[2]):Infinity
           const fallen=room.fall&&band<room.fall.extent&&room.step>=band+2
           if(room.built<buildAt.Footings||frame.removal>=1)return []
-          const p=fixtures[k](room,s.p,true)
+          // The timber settles into its stone seat. Keep each pad grounded.
+          const p:P=[...s.p]
+          const delta=groundOffset(p[0],p[2])
           if(fallen||frame.removal>=.5)p[1]=b.layout.ground(p[0],p[2])-Math.max(.05,s.size[1]-.14)
+          p[1]+=delta
           return [{...s,p}]
         }))
-        ornaments.update([],b.props.flatMap(s=>{
-          const k=ids.get(s.id)!,room=rooms[k]
-          return room.built>=buildAt.Details&&room.decay<.59?[{...s,p:fixtures[k](room,s.p)}]:[]
+        ornaments.update([],keepsakes.flatMap(({item,k,fallen,fail,spill,clear})=>{
+          const room=rooms[k]
+          if(room.built<buildAt.Details||frame.removal>=clear)return []
+          const tipped=room.step>=fail||room.decay>=spill
+          const p=tipped?[...fallen.p] as P:fixtures[k](room,item.p)
+          if(tipped)p[1]+=groundOffset(p[0],p[2])
+          const prop={...(tipped?fallen:item),p}
+          return [{...prop,tone:1-decayDarkening*.57*clamp((room.decay-.23)/.77)}]
         }))
+        if(fire){
+          const room=rooms[stoveRoom]
+          burning=room.built>=buildAt.Details&&room.decay<.59
+          if(burning)stoveLight.position.fromArray(fixtures[stoveRoom](room,fire.p))
+        }
         const lit=chimneyId&&rooms[ids.get(chimneyId)!]
         chimney.visible=!!lit&&lit.built>=buildAt.Details&&lit.decay<.47&&!!b.smoke.length
         if(chimney.visible&&lit)chimney.position.fromArray(fixtures[ids.get(lit.id)!](lit,b.smoke[0]))
@@ -318,16 +427,19 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       field=siteField(lotOrigin!,planting,mode==='slope',regrowth!==undefined)
       plantKey=family
     }
-    const {garden,treeMask,plantMask,changed,sprouted}=field!.sample(b.layout,stones,common?1:clearing,regrowth,removal)
+    const {garden,treeMask,plantMask,changed}=field!.sample(b.layout,stones,common?1:clearing,regrowth,removal)
+    const forest=field!.forest
+    const turnover=forest?.advance(Math.floor(forestTime.value*4)/4,treeMask)
+    const visible=forest?.visible??treeMask
     if(!yard||fresh){
       yard?.dispose()
       const timber=field!.timber
       const scraps=timber&&boards(timber,solidMaterial)
       if(scraps&&timber)setFinish(scraps.geometry,timber,planting.seed)
-      yard=installer.plant(garden,treeMask,plantMask,sprouted,scraps)
+      yard=installer.plant(garden,visible,plantMask,forest?.life,scraps,forest?.stumps)
       yard.group.visible=green
       scene.add(yard.group)
-    }else if(changed)yard.update(garden,treeMask,plantMask)
+    }else if(changed||turnover)yard.update(garden,visible,plantMask)
   }
   /** Playback owns the existing viewport temporarily. It has no editing or
    * storage hooks, and releasing it restores the sketch, camera and breeze. */
@@ -434,12 +546,15 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   function render(now:number,force=false) {
     const t=materials.elapsed.value
     materials.breeze.value=(motion?.current().sample.params.wind??design.lot.wind)*(2.65+0.53*Math.sin(t*0.93)+0.27*Math.sin(t*1.76))
+    const flame=burning?.93+.065*Math.sin(t*5.1)+.043*Math.sin(t*11.43+Math.cos(t*4))+.036*Math.cos(t*19.2):0
+    stoveLight.intensity=flame*2.6*stovePower
+    ember.value=flame*Math.sqrt(stovePower)
     if((motion?.current().glazed??panes?.visible) && (force||now-lastProbe>(mobile?80:40))){
       probe.capture(renderer,camera)
       lastProbe=now
     }
     if(lightMode!=='off'){
-      indirect??=makeGI(renderer,scene,camera,mobile)
+      indirect??=makeGI(renderer,scene,camera,mobile,paperColor,fade,paperWeight)
       indirect.render(lightMode)
     }else renderer.render(scene,camera)
     if(tracing&&!motion&&b){
@@ -461,20 +576,16 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   function frame(now:number){
     if(sleeping)return
     raf=requestAnimationFrame(frame)
-    const dt=Math.min(0.077,Math.max(0,now-last)*0.001)
+    const dt=Math.min(0.077,Math.max(0,now-last)*0.001)*simulationSpeed
     last=now
     if((!b&&!motion)||document.hidden||!canvas.clientWidth)return
-    if(age&&playing&&orbitRate&&!motion&&!userAction){
+    if(dt&&age&&playing&&orbitRate&&!motion&&!userAction){
       camera.position.sub(controls.target).applyAxisAngle(vertical,orbitRate*dt).add(controls.target)
       draw()
     }
     if(!direct.active())controls.update()
-    if(motion)motion.tick(dt)
-    else if(playing){
-      // One slow clock for the entire session. Scrubbing, rebuilding,
-      // clearing, and wrapping from the last house to the first leave
-      // every planted tree at the same age, even if its root is hidden.
-      if(age)forestTime.value+=dt
+    if(motion){if(dt)motion.tick(dt)}
+    else if(playing&&dt){
       materials.elapsed.value+=1.6*dt*design.lot.wind
       dirty=Math.max(dirty,1)
     }
@@ -519,8 +630,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     remove()
     smoke();stock.dispose();ornaments.dispose()
     yard?.dispose();probe.dispose();installer.dispose()
-    solidMaterial.dispose();paneMaterial.dispose()
-    floor.geometry.dispose();floor.material.dispose();grade.material.dispose()
+    solidMaterial.dispose();siteMaterial.dispose();paneMaterial.dispose()
+    plane.dispose();floor.material.dispose();grade.material.dispose()
     sun.shadow.dispose();assets.dispose()
     for(const g of kit.values())g.dispose()
     for(const m of models)m.geometry.dispose()
@@ -536,6 +647,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     },
     seekAge(plan:Plan,time:number){
       if(!age||motion||plan!==activePlan)return false
+      forestTime.value=cabin+time/plan.duration
       age(stateAt(plan,time))
       return true
     },
@@ -544,9 +656,46 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     spin(rpm:number){
       const enable=!orbitRate&&!!rpm
       orbitRate=rpm*Math.PI/30
-      if(enable&&age&&!motion)fitCurrent()
+      if(enable&&age&&!motion&&!common)fitCurrent()
     },
-    color(v:boolean){palette.amount.value=v?1:0;lastProbe=-Infinity;draw()},
+    get simulationSpeed(){return simulationSpeed},
+    backdrop(settings:Paper){
+      simulationSpeed=settings.simulationSpeed
+      stovePower=settings.stove?settings.stoveStrength/100:0
+      stoveLight.distance=settings.stoveRadius
+      const {terrain,speed,intensity}=settings
+      if(terrainSettings.terrain!==terrain||terrainSettings.speed!==speed||terrainSettings.intensity!==intensity){
+        terrainSettings={terrain,speed,intensity}
+        if(lastLife&&!motion)age?.(lastLife)
+      }
+      ramp.value.set(settings.bottomY,1/Math.max(.001,settings.topY-settings.bottomY),
+        settings.fade?settings.bottomOpacity/100:0,settings.fade?settings.topOpacity/100:0)
+      background.set(settings.background)
+      probe.skyColor.copy(background).multiplyScalar(.94)
+      sun.intensity=2*Math.PI*settings.sun/100
+      windowLight.intensity=Math.PI*settings.fill/100
+      // The shadow catcher draws independently of light intensity. Fade it
+      // with the sun, keeping the original ground density at full daylight.
+      const strength=settings.shadows/100
+      sun.shadow.intensity=Math.min(1,strength/defaultShadow)
+      floor.material.opacity=Math.max(defaultShadow,strength)*Math.min(1,settings.sun/100)
+      lastProbe=-Infinity
+      draw()
+    },
+    color(enabled:boolean){
+      palette.amount.value=enabled?1:0
+      // Neutralize daylight at the same luminance. The live coals and
+      // point light keep their color, including the bounce from the stove.
+      windowLight.color.setHex(skyTint)
+      windowLight.groundColor.setHex(groundTint)
+      if(!enabled){
+        for(const c of [windowLight.color,windowLight.groundColor]){
+          c.setScalar(.2126*c.r+.7152*c.g+.0722*c.b)
+        }
+      }
+      lastProbe=-Infinity
+      draw()
+    },
     lightingMode(v:LightingMode){lightMode=v;draw()},
     landscape(v:boolean){
       green=v

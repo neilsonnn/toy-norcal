@@ -28,10 +28,10 @@ function validate(design:Design) {
   return b
 }
 describe('Field collection',()=>{
-  it('has 50 distinct, named graphs',()=>{
-    expect(library.length).toBe(50)
-    expect(new Set(library.map(d=>d.name)).size).toBe(50)
-    expect(new Set(library.map(d=>JSON.stringify(d.parts))).size).toBe(50)
+  it('has 58 distinct, named graphs',()=>{
+    expect(library.length).toBe(58)
+    expect(new Set(library.map(d=>d.name)).size).toBe(58)
+    expect(new Set(library.map(d=>JSON.stringify(d.parts))).size).toBe(58)
   })
   for(const item of library)it(item.name,()=>{validate(item)})
   it('is deterministic down to the final vertex and decoration',()=>{

@@ -8,6 +8,12 @@ import type { GroundPlant } from '../autoroad/groundcover'
 
 export const blocks=['02','05','09','03','10','12','04','06','08','14']
 export const chips=['Rocks_Square_s_03','Rock_Blocks_s_02','Rocks_Square_s_04','Rock_Blocks_s_03']
+// Stock height in the packed meshes. Use the full branch structure even
+// for a smaller tree close to the camera.
+export function canopy(pine:boolean,height:number){
+  return pine?{name:'Pine_B_XL1',scale:height/33.79}:{name:'Broadleaf_XL1',scale:height/19.41}
+}
+
 export function clearing(d:Design,layout:Layout){
   const l=d.lot,{min,max,center,size}=layout.box
   const rnd=random(d.seed,'clearing')
@@ -40,10 +46,8 @@ export function clearing(d:Design,layout:Layout){
     ;({x,z}=clearWalks(paths,x,z,1.27))
     const pine=l.species==='pines'||(l.species==='mixed'&&((i<2&&left!==oakLeft&&gaps>0.265)||i>=2&&stand()<0.69))
     const big=pine&&(i<2?stand()<0.79:stand()<0.411)
-    const name=pine?big?'Pine_B_XL1':'Pine_B_M1':rnd()<0.49?'Broadleaf_M2':'Broadleaf_M1'
-    const tall=height*(big?1.124:pine?0.87:0.761)*(0.73+0.43*stand())*(i>2?0.77:1)
-    const scale=tall/(big?33.8:name==='Broadleaf_M2'?12.3:13.6)
-    trees.push({x,z,y:H(x,z)-0.06,yaw:rnd()*tau,name,scale})
+    const tall=height*(big?1.124:pine?.96:.78+.09*rnd())*(.73+.43*stand())*(i>2?.84:1)
+    trees.push({x,z,y:H(x,z)-.06,yaw:rnd()*tau,...canopy(pine,tall)})
     grow(x,z,l.ferns?4:0,0.93)
   }
   const scatter=(i:number)=>{

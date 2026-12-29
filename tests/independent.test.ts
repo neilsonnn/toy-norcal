@@ -27,8 +27,8 @@ function check(original:Design){
 }
 
 describe('independent sections',()=>{
-  it('preserves the 50 authored poses and allows each room to move alone',()=>{
-    expect(authored).toHaveLength(50)
+  it('preserves the 58 authored poses and allows each room to move alone',()=>{
+    expect(authored).toHaveLength(58)
     expect(library).toEqual(authored.map(independent))
     for(const d of authored)check(d)
   })

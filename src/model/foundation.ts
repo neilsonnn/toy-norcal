@@ -1,4 +1,4 @@
-import { type Carpenter, silver, wood, iron } from './joinery'
+import { type Carpenter, type Flight, silver, wood, iron } from './joinery'
 import { add, avg, clamp, clip, distance, dot, lift, mix, next, scale, sub, unit, up, type P, type UV } from './math'
 import { edges, wallPoint, type Edge } from './layout'
 import type { Entrance } from './openings'
@@ -7,24 +7,25 @@ import { stairRun } from './access'
 
 function leg(c:Carpenter,top:P,thickness:number) {
   const r=c.r
-  let foot=c.drop(top,-0.07)
-  if(r.foot==='poles')foot=c.drop(add(foot,[c.hand(0.17),0,c.hand(0.17)]),-0.071)
+  if(c.out.solid.adaptive)c.out.solid.bearings.push(c.world(top))
+  let foot=c.drop(top,-0.045)
+  if(r.foot==='poles')foot=c.drop(add(foot,[c.hand(0.17),0,c.hand(0.17)]),-0.045)
   const height=distance(foot,top)
   if(r.foot==='splayed'){
     const dir=unit([top[0],0,top[2]])
-    foot=c.drop(add(foot,dir,height*(0.18+c.jitter(0.18))),-0.11)
+    foot=c.drop(add(foot,dir,height*(0.18+c.jitter(0.18))),-0.045)
   }
-  if(r.foot==='stone' || r.foot==='skids' || height<0.43) {
-    const w=Math.min(1.05,0.43+height*0.21)
-    const h=Math.max(0.08,c.world(top)[1]-c.world(foot)[1]+0.065)
-    c.stone(foot,[w,h,w*0.93],c.rand()<0.5?'Rock_Square_l_12':'Rock_Square_l_04',c.rand()*3)
-    return foot
-  }
-  const h=r.foot==='poles'?Math.min(height*0.48,0.121+c.rand()*0.119):r.foot==='splayed'?0:Math.min(height*0.48,0.24+c.rand()*0.32)
-  if(h>0) c.stone(foot,[0.52,h,0.49],'Rock_Square_l_10',c.rand()*2)
+  // Even the low skids sit on short wooden posts. Only timber extends
+  // when the moving hillside falls away from a bearing.
+  const rise=top[1]-foot[1]
+  const h=clamp(rise*.32,.10,.145+c.rand()*.085)
+  const w=thickness+.19+c.rand()*.09
+  c.stone(foot,[w,h,w*.93],'Rock_Square_l_10',c.rand()*2)
   if(!c.broken(top,r.gaps*0.75)) {
     c.out.solid.mark('piles',()=>{
-      const base=mix(foot,top,h/height*0.69)
+      const base=mix(foot,top,Math.min(.45,h*.59/Math.max(.01,rise)))
+      // Bury a short end on tight uphill corners so both anchors survive.
+      base[1]=Math.min(base[1],top[1]-.13)
       if(r.foot==='poles'&&c.rand()<0.55)c.tube(base,top,0.087+c.hand(0.024),c.tint(wood),6,0.075)
       else c.beam(base,top,thickness,thickness*0.95,c.tint(wood),[0,0,1],0.019)
       if(height>1.47) {
@@ -136,15 +137,31 @@ function rail(c:Carpenter,a:P,b:P,h=0.85) {
     })
   })
 }
+// Record the threshold and the direction across the boards separately.
+// A handmade stair can descend diagonally along the face of a house.
+export function movingFlight(c:Carpenter,top:P,direction:P,side:P,style:Flight['style'],kind:Flight['kind']='steps'){
+  const batch=c.out.solid
+  if(!batch.adaptive)return false
+  const landing=c.world(top)
+  const [x,,z]=sub(c.world(add(top,direction)),landing)
+  const across=unit(sub(c.world(add(top,side)),landing))
+  for(const t of [-.52,0,.52])batch.bearings.push(add(landing,across,t))
+  batch.flights.push({id:c.r.id,landing,out:unit([x,0,z]),across,kind,style})
+  return true
+}
+
 function approach(c:Carpenter,top:P,e:Edge,kind:typeof c.r.access) {
-  if(kind==='none')return
+  if(kind==='none'||movingFlight(c,top,e.out,e.dir,'plain',kind))return
   c.stream('approach')
   const ladder=kind==='ladder'
   const half=ladder?0.335:0.548
   const len=stairRun(c.layout,c.frame,top,e,kind)
   if(!len)return
   const end=c.drop(add(top,e.out,len),0.04)
-  const height=c.world(top)[1]-c.world(end)[1]
+  const batch=c.out.solid
+  const run={start:batch.count,end:0,top:c.world(top),foot:c.world(end)}
+  batch.stairRuns.push(run)
+  const height=run.top[1]-run.foot[1]
   const count=clamp(Math.ceil(height/(ladder?0.29:0.204)),1,48)
   if(count<=3&&!ladder&&kind==='steps'&&!c.r.rail){
     for(let i=0;i<count;i++){
@@ -157,6 +174,7 @@ function approach(c:Carpenter,top:P,e:Edge,kind:typeof c.r.access) {
         if(distance(c.drop(p),p)>0.089)c.out.solid.mark('stringers',()=>c.beam(c.drop(p),lift(p,-0.027),0.156,0.193,wood,e.out))
       }
     }
+    run.end=batch.count
     return
   }
   for(const dir of [-1,1]){
@@ -177,6 +195,7 @@ function approach(c:Carpenter,top:P,e:Edge,kind:typeof c.r.access) {
       }
     }
   })
+  run.end=batch.count
 }
 export function porch(c:Carpenter,d:Entrance) {
   c.stage='Details'

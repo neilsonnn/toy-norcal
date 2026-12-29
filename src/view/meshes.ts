@@ -1,7 +1,8 @@
 import {
   BufferAttribute, BufferGeometry, Group, InstancedBufferAttribute, InstancedMesh, Mesh,
-  type Material, Vector3, Object3D,
+  type Material, type MeshStandardNodeMaterial, type Node, Vector3, Object3D,
 } from 'three/webgpu'
+import {attribute,vec3} from 'three/tsl'
 import type {Palette} from '../autoroad/palette'
 import { propMaterial } from '../autoroad/surface'
 import type { Model } from '../autoroad/catalog'
@@ -10,6 +11,8 @@ import { stonePart } from '../autoroad/level'
 import type { Placement } from '../autoroad/layout'
 import { stageIndex } from '../model/assembly'
 import type { Batch, Rock, Prop } from '../model/joinery'
+import {stumps} from './stumps'
+import type { TreeLife } from '../model/forestCycle'
 import type { clearing } from '../model/clearing'
 
 export function boards(batch:Batch,material:Material,glass=false) {
@@ -32,7 +35,7 @@ export function boards(batch:Batch,material:Material,glass=false) {
 }
 type Clearing=ReturnType<typeof clearing>
 
-export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:SiteAssets,grove:(placements:Placement[])=>Group,time:SiteClock,palette?:Palette) {
+export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:SiteAssets,grove:(placements:Placement[])=>Group,time:SiteClock,palette?:Palette,terrainAt?:(xz:Node)=>Node) {
   const finish=propMaterial(true)
   const sources=new Map<string,{geometry:BufferGeometry,size:Vector3}>()
   const transform=new Object3D()
@@ -81,15 +84,21 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
         }
         mesh.visible=true
         mesh.count=items.length
+        const tone=mesh.geometry.getAttribute('stoneTone')
+        let stained=false
         for(let i=0;i<items.length;i++) {
           const item=items[i]
           transform.position.fromArray(item.p)
-          transform.rotation.set(0,item.yaw,0,'YZX')
+          const prop='scale' in item?item:undefined
+          const shade=prop?.tone??1
+          if(Math.abs(tone.getX(i)-shade)>.001){tone.setX(i,shade);stained=true}
+          transform.rotation.set(0,item.yaw,prop?.tilt??0,'YZX')
           if('size' in item)transform.scale.fromArray(item.size).divide(size)
           else transform.scale.setScalar(item.scale)
           transform.updateMatrix()
           mesh.setMatrixAt(i,transform.matrix)
         }
+        if(stained)tone.needsUpdate=true
         mesh.instanceMatrix.needsUpdate=true
         mesh.boundingSphere=null
       }
@@ -104,16 +113,29 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
   /** A single seeded clearing has a fixed sequence of plants and source
    * trees. Refit their positions to the new grade without generating shaders.
    * Always use the original positions to avoid accumulating rounding error. */
-  function plant(initial:Clearing,visible?:boolean[],coverVisible?:boolean[],births?:number[],scraps?:Mesh) {
+  function plant(initial:Clearing,visible?:boolean[],coverVisible?:boolean[],life?:TreeLife[],scraps?:Mesh,cut?:readonly boolean[]) {
     const rocks=objects()
     rocks.update(initial.stones)
     const trees=grove(initial.trees)
-    const group=new Group().add(rocks.group,trees)
-    if(scraps)group.add(scraps)
-    const plants=undergrowth(group,initial.plants,assets,time,palette)
-    const cover=group.children.filter((o):o is InstancedMesh=>o instanceof InstancedMesh)
+    // A single ground transform sits above the instance matrices so that
+    // every plant, pebble and offcut follows the plane, including shadows.
+    const soil=new Group().add(rocks.group)
+    soil.matrixAutoUpdate=false
+    const group=new Group().add(soil,trees)
+    if(scraps)soil.add(scraps)
+    const plants=undergrowth(soil,initial.plants,assets,time,palette)
+    const cover=soil.children.filter((o):o is InstancedMesh=>o instanceof InstancedMesh)
+    // Translate entire trunks by their root height, preserving upright
+    // crowns in the wind. The reflected grove keeps its own materials.
+    const rootLift=terrainAt&&vec3(0,terrainAt(attribute('treeBase','vec4').xz),0)
     const foliage=trees.children.map((tree,i)=>{
-      const g=(tree as Mesh).geometry as BufferGeometry
+      const mesh=tree as Mesh<BufferGeometry,MeshStandardNodeMaterial>
+      const g=mesh.geometry
+      if(rootLift){
+        mesh.material=mesh.material.clone()
+        mesh.material.positionNode=mesh.material.positionNode!.add(rootLift)
+        mesh.frustumCulled=false
+      }
       const pine=i===0&&initial.trees.some(t=>t.name.startsWith('Pine'))
       const position=g.getAttribute('position'),pivot=g.getAttribute('treeBase')
       const initialPosition=position.array.slice()
@@ -127,17 +149,23 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
         const start=vertex,first=offset
         vertex+=model.getAttribute('position').count
         offset+=model.index!.count
-        return [{j,t:{...t},last:{...t},start,end:vertex,first,limit:offset,shown:true}]
+        return [{j,t:{...t},last:{...t},start,end:vertex,first,limit:offset,shown:true,birth:-Infinity}]
       })
       g.setDrawRange(0,index.count)
-      const birth=g.getAttribute('treeBirth')
-      if(births&&birth)for(const {j,start,end} of spans)birth.array.fill(births[j],start,end)
+      const cycle=g.getAttribute('treeLife')
       return (yard:Clearing,visible?:boolean[])=>{
         let moved=false,changed=false
         for(const span of spans){
           const {t,j,last,start,end}=span
           const show=visible?.[j]??true
           if(show!==span.shown){span.shown=show;changed=true}
+          // Only newborn trees need new shader data. Keep the same two
+          // species batches and index buffers through every generation.
+          if(show&&life&&span.birth!==life[j].birth){
+            span.birth=life[j].birth
+            for(let v=start;v<end;v++)cycle.setXY(v,span.birth,life[j].span)
+            cycle.needsUpdate=true
+          }
           const next=yard.trees[j]
           if(last.x===next.x&&(last.y??0)===(next.y??0)&&last.z===next.z&&last.scale===next.scale)continue
           moved=true
@@ -192,17 +220,28 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
         mesh.count=count
       }
     })
+    const remains=cut&&stumps(group,palette)
+    function grade(dx:number,dz:number,y:number){
+      // The original site slope is already in the placement data.
+      group.position.y=y
+      soil.matrix.set(1,0,0,0, dx,1,dz,0, 0,0,1,0, 0,0,0,1)
+      soil.matrixWorldNeedsUpdate=true
+      remains?.grade(dx,dz)
+    }
+    if(cut)remains?.update(initial.trees,cut)
     function update(yard:Clearing,visible?:boolean[],coverVisible?:boolean[]) {
+      if(cut)remains?.update(yard.trees,cut)
       rocks.update(yard.stones)
       for(const move of foliage)move(yard,visible)
       for(const move of ground)move(yard,coverVisible)
     }
     if(visible)for(const move of foliage)move(initial,visible)
     if(coverVisible)for(const move of ground)move(initial,coverVisible)
-    return {group,trees,update,dispose(){
+    return {group,trees,grade,update,dispose(){
+      remains?.dispose()
       scraps?.geometry.dispose()
       rocks.dispose()
-      trees.traverse(o=>{if(o instanceof Mesh)o.geometry.dispose()})
+      trees.traverse(o=>{if(o instanceof Mesh){o.geometry.dispose();if(rootLift)o.material.dispose()}})
       plants()
       for(const child of cover)child.dispose()
       group.removeFromParent()

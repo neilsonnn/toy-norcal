@@ -53,7 +53,6 @@ export function undergrowth(group: Group, plants: GroundPlant[], assets: SiteAss
     const leaves=vec3(gray).mul(palette?.foliage??vec3(1))
     material.colorNode = vec4(leaves, texel.a)
     material.castShadowNode = vec4(0, 0, 0, texel.a)
-    Object.assign(material, { emissiveNode: leaves.mul(0.19) })
     const tip = attribute('tip', 'float')
     const front = windPhase(positionLocal, float(time))
     const ripple = front.mul(2.65).sub(positionLocal.z.mul(1.43)).sin()

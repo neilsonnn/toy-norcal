@@ -7,7 +7,7 @@ import {lifePlan,present,restored,schedule,stateAt} from '../src/model/lifetime'
 import {agingMesh} from '../src/view/lifetime'
 
 describe('Timber collapse',()=>{
-  it('can replay the four original failures, keep the frame or collapse every house',()=>{
+  it('can replay the original four failures and two new ones, keep the frame or collapse every house',()=>{
     const original:number[]=[]
     for(const [i,d] of library.entries()){
       if(lifePlan(d,.8,.4,'original').collapse)original.push(i+1)
@@ -20,7 +20,7 @@ describe('Timber collapse',()=>{
         }
       }
     }
-    expect(original).toEqual([2,10,28,38])
+    expect(original).toEqual([2,10,28,38,53,57])
   })
 
   it('mixes failed posts, full rubble and intact frames across the collection',()=>{

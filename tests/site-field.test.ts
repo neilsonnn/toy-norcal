@@ -1,7 +1,8 @@
 import {describe,it,expect} from 'vitest'
 import {update} from '../src/model/compose'
 import {resolve} from '../src/model/layout'
-import {library} from '../src/model/library'
+import {filmOrder,library} from '../src/model/library'
+import {forestCycle,stumpLifetimes} from '../src/model/forestCycle'
 import {movingRooms,originalCoop as coop} from '../src/model/rooms'
 import {occupancy,siteField} from '../src/model/siteField'
 import {section} from '../src/model/recipe'
@@ -20,8 +21,8 @@ describe('anchored site',()=>{
       const cover=end.garden.plants.filter((_,i)=>end.plantMask[i]&&!start.plantMask[i])
       expect(cover.length,d.name).toBeGreaterThan(45)
       const ferns=cover.filter(t=>t.name==='fern')
-      expect(ferns.length).toBeGreaterThanOrEqual(2)
-      expect(ferns.length).toBeLessThanOrEqual(4)
+      expect(ferns.length).toBeGreaterThanOrEqual(1)
+      expect(ferns.length).toBeLessThanOrEqual(2)
       expect(cover.some(t=>t.name==='grass'&&site.distance(t.x,t.z)<1)).toBe(true)
       expect(mid.plantMask.some((on,i)=>on&&!start.plantMask[i])).toBe(true)
       expect(end.plantMask.some((on,i)=>on&&!mid.plantMask[i])).toBe(true)
@@ -36,10 +37,7 @@ describe('anchored site',()=>{
     const field=siteField(reference,reference,false,true)
     const layouts=Array.from(placements.values(),doc=>resolve(doc))
     const first=field.sample(layouts[0],0)
-    const dates=first.sprouted.slice(),trees=structuredClone(first.garden.trees)
-    expect(dates).toHaveLength(trees.length)
-    expect(dates.some(t=>t<0)).toBe(true)
-    expect(dates.some(t=>t>0)).toBe(true)
+    const trees=structuredClone(first.garden.trees)
     const expected=first.treeMask.slice()
     for(const layout of [...layouts,layouts[0]]){
       const site=occupancy(layout)
@@ -47,7 +45,6 @@ describe('anchored site',()=>{
       for(const [clearing,growth,removal] of [[0,0,0],[1,.5,0],[1,1,0],[1,1,.5],[1,1,1]]){
         const frame=field.sample(layout,0,clearing,growth,removal)
         expect(frame.treeMask).toEqual(expected)
-        expect(frame.sprouted).toEqual(dates)
         expect(frame.garden.trees).toEqual(trees)
       }
     }
@@ -55,6 +52,63 @@ describe('anchored site',()=>{
     expect(expected.some(Boolean)).toBe(true)
     const fresh=siteField(reference,reference,false,true)
     expect(fresh.sample(layouts[0],0).treeMask).toEqual(first.treeMask)
+  })
+  it('swaps a living tree for a temporary stump unless a foundation claims its root',()=>{
+    const roots=Array.from({length:22},(_,i)=>({x:i%5,z:Math.floor(i/5)}))
+    const cycle=forestCycle(roots,31)
+    const available=roots.map(()=>true)
+    cycle.advance(0,available)
+    const i=cycle.visible.indexOf(true)
+    const {birth,span}=cycle.life[i],end=birth+span
+    cycle.advance(end,available)
+    expect(cycle.visible[i]).toBe(false)
+    expect(cycle.stumps[i]).toBe(true)
+    cycle.advance(end+stumpLifetimes-.01,available)
+    expect(cycle.stumps[i]).toBe(true)
+    expect(cycle.visible[i]).toBe(false)
+    cycle.advance(end+stumpLifetimes,available)
+    expect(cycle.stumps[i]).toBe(false)
+    const j=cycle.stumps.indexOf(true)
+    expect(j).toBeGreaterThanOrEqual(0)
+    available[j]=false
+    cycle.advance(end+stumpLifetimes,available)
+    expect(cycle.stumps[j]).toBe(false)
+    expect(cycle.visible[j]).toBe(false)
+  })
+  it('renews the forest throughout the film without moving or resurrecting cleared roots',()=>{
+    const {reference,placements}=sharedSite(filmOrder.map(i=>library[i]))
+    const field=siteField(reference,reference,false,true),forest=field.forest!
+    const names=field.sample(resolve(placements.values().next().value!),0).garden.trees.map(t=>t.name)
+    expect(new Set(names)).toEqual(new Set(['Pine_B_XL1','Broadleaf_XL1']))
+    const {life,visible}=forest
+    const history=new Map<number,number>()
+    let births=0,deaths=0,smallest=Infinity,largest=0
+    const layouts=Array.from(placements.values(),d=>resolve(d))
+    for(const [cabin,layout] of [...layouts,...layouts].entries()){
+      const {treeMask}=field.sample(layout,0)
+      for(let step=0;step<4;step++){
+        const time=cabin+step/4
+        forest.advance(time,treeMask)
+        let count=0
+        for(const [i,on] of visible.entries()){
+          if(!on){
+            if(history.delete(i))deaths++
+            continue
+          }
+          count++
+          const {birth,span}=life[i]
+          if(forest.stumps[i]||!treeMask[i]||time-birth>=3||time-birth<0||time-birth>=span)throw Error('Invalid tree at cabin '+cabin)
+          if(!history.has(i)){history.set(i,birth);births++}
+          else if(history.get(i)!==birth)throw Error('Live tree replaced in place')
+        }
+        smallest=Math.min(count,smallest)
+        largest=Math.max(count,largest)
+      }
+    }
+    expect(smallest).toBeGreaterThanOrEqual(4)
+    expect(largest).toBeLessThanOrEqual(8)
+    expect(births).toBeGreaterThan(200)
+    expect(deaths).toBeGreaterThan(200)
   })
   it('keeps timber offcuts grounded between clearance and the next build',()=>{
     const {reference,placements}=sharedSite(library.slice(0,2))

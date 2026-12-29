@@ -1,5 +1,6 @@
+import {forestCycle} from './forestCycle'
 import {walks} from './access'
-import {blocks,chips,clearing} from './clearing'
+import {blocks,chips,clearing,canopy} from './clearing'
 import {resolve,type Layout} from './layout'
 import {Carpenter,output,wood,shadowWood,type Rock} from './joinery'
 import {add,clamp,random,sub,tau,unit} from './math'
@@ -81,18 +82,10 @@ function overgrowth(design:Design,layout:Layout,garden:ReturnType<typeof clearin
     const pine=design.lot.species==='pines'||design.lot.species==='mixed'&&rnd()<.53
     const big=pine&&depth<0&&distance>2.55&&tall<3&&rnd()<.56
     if(big)tall++
-    const name=pine?big?'Pine_B_XL1':'Pine_B_M1':rnd()<.5?'Broadleaf_M1':'Broadleaf_M2'
-    const height=big?5.9+1.7*rnd():(pine?2.2:1.65)+rnd()*(depth<0?3.1:1.5)
+    const height=big?6.6+1.7*rnd():(pine?4.4:3.65+.64*rnd())+rnd()*(depth<0?2.8:1.2)
     roots.push(garden.trees.length)
-    garden.trees.push({name,x,z,y:layout.ground(x,z)-.06,yaw:tau*rnd(),scale:height/(big?33.8:name==='Broadleaf_M2'?12.3:13.6)})
+    garden.trees.push({x,z,y:layout.ground(x,z)-.06,yaw:tau*rnd(),...canopy(pine,height)})
   }
-
-  // Birth dates belong to the lot and never to a particular house. The
-  // first seedlings are already growing when playback starts. A new tree
-  // emerges every few houses, with no seasonal thinning on demolition.
-  const dates=random(design.seed,'germination')
-  const sprouted=Array.from(garden.trees,()=>-35-36*dates())
-  for(const [i,root] of roots.entries())sprouted[root]=(i-3+dates())*10
 
   // Let the steps and the spaces under the eaves go to grass in patches.
   let ferns=2+Math.floor(3*rnd())
@@ -116,7 +109,7 @@ function overgrowth(design:Design,layout:Layout,garden:ReturnType<typeof clearin
     clump(x,z)
     n++
   }
-  return {sprouted,cover}
+  return {cover}
 }
 
 // Leftovers belong to the clearing, not the house. New floors can cover
@@ -204,7 +197,7 @@ export function siteField(reference:Design,design:Design,smallTrees:boolean,allo
   let gradeX=NaN,gradeZ=NaN
   let garden=baseline
   let clearingSite=false
-  const sprouted=growth?.sprouted??Array<number>(planted.length).fill(-90)
+  const cycle=allowRegrowth?forestCycle(planted,design.seed):undefined
   function sample(layout:Layout,density:number,clearingProgress=1,regrowth=0,removal=0){
     const {distance,accessible}=occupancy(layout)
     const [dx,,dz]=layout.gradient,H=layout.ground
@@ -229,7 +222,11 @@ export function siteField(reference:Design,design:Design,smallTrees:boolean,allo
       if(show!==treeMask[i])changed=true
       return show
     })
+    // Thin both the clearing and regrowth in planting order, before visibility
+    // tests, so a change of footprint never swaps the retained ferns.
+    let fernIndex=0
     plantMask=baseline.plants.map(({x,z,name,yaw},i)=>{
+      if(name==='fern'&&fernIndex++%2===1)return false
       const pad=!first&&plantMask[i]===false?.09:0,d=distance(x,z)
       const show=growth&&i>=firstPlant ? grown*(1-removal)>=growth.cover[i-firstPlant]&&d>=(name==='fern'?.14:.035) :
         standing(d===0,yaw/tau)||d>(name==='fern'?.21:.07)+pad&&accessible(x,z,(name==='fern'?.86:.56)+pad)
@@ -279,7 +276,7 @@ export function siteField(reference:Design,design:Design,smallTrees:boolean,allo
         stones,
       }
     }
-    return {garden,treeMask,plantMask,changed,sprouted}
+    return {garden,treeMask,plantMask,changed}
   }
-  return {sample,timber:scraps?.timber}
+  return {sample,forest:cycle,timber:scraps?.timber}
 }

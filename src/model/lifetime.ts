@@ -155,6 +155,9 @@ const wearBeats=[...new Set([...repairBeats,...roofLoss,.12,.34,.55,.62,.86,.968
 export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
   const ids=new Map(plan.rooms.map((p,i)=>[p.id,i]))
   const xyz=batch.position
+  // Keep posts on their own seed stream. Adding timber above a stone
+  // foot must not change which rafters or wall boards rot first.
+  let post=0,stock=0
   let start=0,range=0
   const pieces=batch.ends.map((end,i)=>{
     while(start>=batch.ranges[range].start+batch.ranges[range].count)range++
@@ -167,7 +170,8 @@ export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
     const n=end-start
     x/=n;y/=n;z/=n
     const [u,h,v]=f.toLocal([x,y,z])
-    const noise=random(plan.seed,'stock/'+id+'/'+i)
+    const cut=batch.piles.has(i)?'post/'+post++:stock++
+    const noise=random(plan.seed,'stock/'+id+'/'+cut)
     const rot=clamp(.5+.24*Math.sin(scar+u*1.24+v*.42)+.18*Math.cos(v*1.41-h*.72-scar)+.16*(noise()-.5))
     const tarp=batch.tarps.has(i),painted=batch.painted.has(i),muntin=batch.muntins.has(i)
     const roofTarp=batch.roofTarps.has(i),flue=batch.flues.has(i)
@@ -209,8 +213,11 @@ export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
       return wearBeats.find(beat=>beat>=target)??lastBeat
     }
     let lost=2
+    // The hearth goes cold before abandonment. Its pipe comes away with
+    // the roof, leaving the iron body and household goods in the wreckage.
     if(glass||muntin)lost=glassOut
     else if(flue)lost=roofLoss[10]
+    else if(batch.furnishings.has(i))lost=2
     else if(!tarp&&!roofTarp){
       if(plan.collapse){
         const limit=batch.braces.has(i)?.77:batch.rafters.has(i)?.29:
@@ -240,11 +247,23 @@ export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
     const footprint=base&&stage==='Footings'&&!spent&&(batch.joists.has(i)||batch.piles.has(i))
     const floorFrame=base&&stage==='Floors'&&batch.joists.has(i)
     const clearAt=spent?.375:tarp?(roof?.25:.5):footprint?1:floorFrame?.875:roof?.625:.75
-    const piece={room,start,end,stage,born,lost,fallAt,overhead,roof,base,footprint,clearAt,tarp,roofTarp,patchAt:2,patchOffset:undefined as P|undefined,
+    const piece={room,start,end,stage,born,lost,fallAt,overhead,roof,base,footprint,clearAt,tarp,roofTarp,
+      spillAt:batch.hanging.has(i)?roofLoss[10]:2,patchAt:2,patchOffset:undefined as P|undefined,
       covered:roofTarp&&random(plan.seed,'rain')()<.62,painted,rot}
     start=end
     return piece
   })
+  // Give each furnishing the same failure beat as its patch of floor.
+  // Otherwise a table can lose its legs while a row of bowls floats above.
+  for(const {first,end} of batch.furnitureGroups){
+    const {fall}=plan.rooms[pieces[first].room]
+    if(!fall)continue
+    const begin=pieces[first].start,limit=pieces[end-1].end
+    let x=0,z=0
+    for(let v=begin*3;v<limit*3;v+=3){x+=xyz[v];z+=xyz[v+2]}
+    const band=fallBand(fall,x/(limit-begin),z/(limit-begin))
+    for(let j=first;j<end;j++)pieces[j].fallAt=band<fall.extent?band+5:Infinity
+  }
   if(!glass)limitUnsupportedRoof(batch,pieces,plan)
   for(const i of batch.roofTarps)repairRoof(batch,pieces,pieces[i])
   return pieces

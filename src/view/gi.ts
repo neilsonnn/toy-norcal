@@ -2,7 +2,7 @@ import {
   AdditiveBlending, Mesh, PerspectiveCamera, PostProcessing, UnsignedByteType, Vector2,
   type Material, type Node, type OrthographicCamera, type Scene, type TextureNode, type WebGPURenderer,
 } from 'three/webgpu'
-import { diffuseColor, float, Fn, mix, mrt, normalView, output, pass, sample, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { diffuseColor, float, Fn, mrt, normalView, output, pass, sample, uniform, uv, vec2, vec4 } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 
@@ -13,15 +13,16 @@ type Bounce=ReturnType<typeof ssgi>&{
 }
 
 export type LightingMode='ao'|'gi'|'off'
-export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCamera,mobile:boolean){
+export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCamera,mobile:boolean,paper:Node,fade:Node,paperWeight:Node){
   const source=pass(scene,camera,{samples:0})
   // Additive smoke should leave the underlying buffers alone. The shadow
   // catcher still supplies a normal and depth, even on unshadowed paper.
   const solid=uniform(1).onObjectUpdate(({material})=>material?.blending===AdditiveBlending?0:1)
+  const fades=uniform(1).onObjectUpdate(({material})=>material&&'fog' in material&&material.fog===false?0:1)
   const buffers=mrt({
     output,
     normals:vec4(normalView.mul(.5).add(.5),1).mul(solid),
-    albedo:vec4(diffuseColor.rgb,1).mul(solid),
+    albedo:vec4(diffuseColor.rgb.mul(fade.mul(fades).oneMinus()),paperWeight.mul(fades).oneMinus()).mul(solid),
   })
   source.setMRT(buffers)
   const beauty=source.getTextureNode(),depth=source.getTextureNode('depth')
@@ -63,12 +64,15 @@ export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCa
   occ.thickness.value=.42
   occ.samples.value=mobile?8:16
   occ.distanceExponent.value=1.5
+  const center=uv()
+  const beautyAt=beauty.sample(center)
+  const linear=(z:Node)=>z.mul(camera.far-camera.near)
   const filter=(bounce:TextureNode,step:Node)=>Fn(()=>{
-    const center=uv(),z=depth.r.toVar(),n=normal.sample(center).normalize().toVar()
+    const z=linear(depth.sample(center).r).toVar(),n=normal.sample(center).normalize().toVar()
     const sum=bounce.sample(center).toVar(),total=float(1).toVar()
     for(const [x,y] of [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,1],[-1,1],[1,-1]]){
       const at=center.add(vec2(x,y).mul(step)).toVar()
-      const depthGap=depth.sample(at).r.sub(z).abs().mul(camera.far-camera.near)
+      const depthGap=linear(depth.sample(at).r).sub(z).abs()
       const facing=n.dot(normal.sample(at)).saturate()
       const weight=facing.mul(facing).mul(depthGap.smoothstep(.045,.28).oneMinus()).mul(x*y ? .55 : 1).toVar()
       sum.addAssign(bounce.sample(at).mul(weight))
@@ -77,13 +81,18 @@ export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCa
     return sum.div(total)
   })()
   const shade=filter(occ.getTextureNode(),vec2(1).div(occ.resolution)).r
-  const ambient=new PostProcessing(renderer,vec4(beauty.rgb.mul(mix(1,shade,.64)),beauty.a))
+  // Keep the paper portion of a faded surface free of occlusion and
+  // indirect light. Albedo alpha excludes only the top (paper) fade.
+  const surface=albedo.sample(center)
+  const lit=beautyAt.rgb.sub(paper.mul(surface.a.oneMinus()))
+  const ambient=beautyAt.rgb.sub(lit.mul(shade.oneMinus()).mul(.64))
   const filtered=filter(gi.getTextureNode(),texel)
-  const indirect=filtered.rgb.mul(albedo.rgb)
-  const shaded=beauty.rgb.mul(mix(1,filtered.a,.78)).add(indirect.mul(beauty.a))
-  const post=new PostProcessing(renderer,vec4(shaded,beauty.a))
+  const indirect=filtered.rgb.mul(surface.rgb)
+  const shaded=beautyAt.rgb.sub(lit.mul(filtered.a.oneMinus()).mul(.78)).add(indirect.mul(beautyAt.a))
+  const outputFor=(rgb:Node)=>new PostProcessing(renderer,vec4(rgb,beautyAt.a))
+  const plain={ao:outputFor(ambient),gi:outputFor(shaded)}
   const keyed=new WeakSet<Material>()
-  function render(mode:'ao'|'gi'){
+  function render(mode:Exclude<LightingMode,'off'>){
     // Tree materials also draw into the single-output forest cube. Separate
     // the three-output shader in the renderer's program cache.
     scene.traverseVisible(child=>{
@@ -95,15 +104,15 @@ export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCa
         keyed.add(material)
       }
     })
-    if(mode==='ao'){
-      const {width,height}=renderer.domElement
-      occ.resolutionScale=Math.min(.85,Math.sqrt((mobile?360000:1400000)/(width*height)))
-      ambient.render()
-      return
-    }
+    const {width,height}=renderer.domElement
+    const area=Math.max(1,width*height)
+    if(mode==='ao')occ.resolutionScale=Math.min(.85,Math.sqrt((mobile?360000:1400000)/area))
     // Screen-space radius in r181 is specified in 32nds of the image width.
-    gi.radius.value=Math.min(6,Math.max(.5,32*1.65*camera.zoom/(camera.right-camera.left)))
-    post.render()
+    if(mode==='gi')gi.radius.value=Math.min(6,Math.max(.5,32*1.65*camera.zoom/(camera.right-camera.left)))
+    plain[mode].render()
   }
-  return {render,dispose(){ambient.dispose();occ.dispose();post.dispose();gi.dispose();source.dispose()}}
+  return {render,dispose(){
+    for(const effect of Object.values(plain))effect.dispose()
+    occ.dispose();gi.dispose();source.dispose()
+  }}
 }

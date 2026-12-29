@@ -282,7 +282,7 @@ function exterior(c:Carpenter,d:Entrance){
 export function finish(c:Carpenter,d:Entrance){
   c.stage='Details'
   const r=c.r
-  contents(c)
+  if(!c.timelapse)contents(c)
   exterior(c,d)
   // Leave a few boards where a wall has fallen. Each end meets the terrain.
   if(r.loss>0.41||r.gaps>0.36) {

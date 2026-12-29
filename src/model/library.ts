@@ -1,3 +1,4 @@
+import { heroDesigns } from './heroes'
 import { independent } from './independent'
 import { lot, section, type Design, type Family, type Lot, type ModuleName, type Region } from './recipe'
 
@@ -170,6 +171,16 @@ export const authored:Design[]=[
   study('After the rains','Ruins','2425 pin-8 2416 2438','A slumping studio on a single ring of posts. Planks from the fallen stair are still caught on the deck.',852,{...quiet,grade:9,aspect:-127,trees:4,ferns:11},
     [O,'Ridge studio',{span:3.286,depth:3.359,y:1.534,roll:14,pitch:6,wall:2.013,roof:'folded',cladding:'salvaged',wear:0.98,loss:0.547,gaps:0.23,sag:0.341,access:'none',door:'opening',turn:11,rough:0.95}],
     [W,'Bridge',{dock:'right',span:1.52,depth:2.393,x:-0.11,y:-0.39,turn:90,roll:-3,pitch:17,rail:false,wear:0.93,loss:0.82,gaps:0.39,foot:'poles'}]),
+  ...heroDesigns,
 ]
+export const firstHero=authored.length-heroDesigns.length
 // Resolve the original construction layouts once. All editable rooms stand alone.
 export const library=authored.map(independent)
+
+// Rotate only the opening hero reel. Keep catalogue IDs and ?design= links stable.
+const heroes=heroDesigns.map((_,i)=>firstHero+i)
+const opener=heroDesigns.findIndex(d=>d.name==='The last stripe')
+export const filmOrder=[
+  ...heroes.slice(opener),...heroes.slice(0,opener),
+  ...library.slice(0,firstHero).map((_,i)=>i),
+]

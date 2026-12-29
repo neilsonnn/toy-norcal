@@ -18,7 +18,7 @@ try{
   page.on('pageerror',e=>console.error(e.stack?.slice(0,750)))
   await page.route('**/__plates',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><style>body{margin:0}canvas{width:100vw;height:100vh;display:block}</style><canvas></canvas>'}))
   await page.goto(url+'/__plates')
-  const count=await page.evaluate(async({groups,seed,extensions,starts})=>{
+  const count=await page.evaluate(async({groups,seed,extensions,starts,mono})=>{
     const [{studio},{library},{compose,extend},{familyNames}]=await Promise.all([
       import('/src/view/engine.ts'),import('/src/model/library.ts'),import('/src/model/compose.ts'),import('/src/model/recipe.ts')])
     window.recipes=groups?familyNames.flatMap((name,i)=>Array.from({length:groups},(_,n)=>
@@ -29,9 +29,10 @@ try{
       return doc
     })
     window.app=await studio(document.querySelector('canvas'),new AbortController().signal)
+    if(mono)app.color(false)
     app.suspend(true)
     return window.recipes.length
-  },{groups:Number(process.env.GENERATED||0),seed:Number(process.env.SEED||317),extensions:Number(process.env.EXTENSIONS||0),starts:Number(process.env.STARTS||0)})
+  },{mono:!!process.env.MONO,groups:Number(process.env.GENERATED||0),seed:Number(process.env.SEED||317),extensions:Number(process.env.EXTENSIONS||0),starts:Number(process.env.STARTS||0)})
   const indices=args.length?args.map(Number):Array.from({length:count},(_,i)=>i+1)
   for (const i of indices) {
     const {data,...stats}=await page.evaluate(async({i,format,angle,el,noTrees,shrink,step})=>{
