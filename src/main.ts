@@ -75,7 +75,7 @@ const canvases=Array.from({length:rows},(_,row)=>{
 })
 if(rows>1&&(!sameHouse||study))document.body.classList.add('stacked')
 const initial=Number(query.get('design'))-1
-const order=coverScenes?coverOrder:study?filmOrder.slice(0,10):cabins?filmOrder.slice(0,cleanCabins):filmOrder
+const order=coverScenes||study?coverOrder:cabins?filmOrder.slice(0,cleanCabins):filmOrder
 let current=Math.max(0,order.indexOf(initial))
 const controller=new AbortController()
 const program=order.map(id=>library[id])

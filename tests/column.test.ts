@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest'
 import {columnFrame,columnGrove,columnSeconds,cleanCabins} from '../src/model/column'
-import {filmOrder,library} from '../src/model/library'
+import {coverOrder,filmOrder,library} from '../src/model/library'
 import {lifePlan,restored,stateAt,buildAt} from '../src/model/lifetime'
 import {generate} from '../src/model/generate'
 import {sharedSite} from '../src/model/sharedSite'
@@ -86,8 +86,8 @@ describe('three simultaneous lives',()=>{
     }
   })
   it('keeps support envelopes tied to the actual room on the three-view sheet',()=>{
-    for(const d of docs.slice(0,10)){
-      const b=generate(restored(placements.get(d)!),true,true)
+    for(const id of coverOrder){
+      const b=generate(restored(placements.get(library[id])!),true,true)
       expect(b.space.supports.length).toBeGreaterThan(0)
       for(const {foot,head,id} of b.space.supports){
         expect(b.layout.frames.has(id)).toBe(true)
