@@ -1,6 +1,44 @@
-import {expect,it} from 'vitest'
+import {expect,it,vi} from 'vitest'
 import {OrthographicCamera,Vector3} from 'three/webgpu'
-import {studyCameras,studyFrame} from '../src/view/study'
+import {studyCameras,studyFrame,studyOrbit} from '../src/view/study'
+import {generate} from '../src/model/generate'
+import {library,coverOrder} from '../src/model/library'
+import {sharedSite} from '../src/model/sharedSite'
+import {restored} from '../src/model/lifetime'
+import {rad} from '../src/model/math'
+import {drawVolumes} from '../src/view/volumes'
+
+it('draws only opaque volume strokes and corner marks in the AO camera',()=>{
+  const camera=new OrthographicCamera(-540,540,960,-960,.08,500)
+  const target=new Vector3(0,3,0)
+  const views=studyCameras(camera,true)
+  const site=sharedSite(library)
+  const model=generate(restored(site.placements.get(library[coverOrder[1]])!),true,true)
+  views.frameHouse(model)
+  const ctx={
+    globalAlpha:0,save(){},restore(){},clearRect(){},setTransform(){},setLineDash(){},
+    beginPath(){},closePath(){},moveTo(){},lineTo(){},fill:vi.fn(),
+    stroke:vi.fn(()=>expect(ctx.globalAlpha).toBe(1)),fillRect:vi.fn(()=>expect(ctx.globalAlpha).toBe(1))
+  }
+  const canvas={clientWidth:1080,clientHeight:1920,getContext:()=>ctx} as unknown as HTMLCanvasElement
+  vi.stubGlobal('devicePixelRatio',1)
+  try{
+    for(const n of [1,1.7]){
+      camera.position.setFromSphericalCoords(127,Math.PI/2-studyOrbit[1]*rad,studyOrbit[0]*rad*n).add(target)
+      camera.lookAt(target)
+      camera.zoom=studyFrame(1080,1920).zoom*n
+      views.sync(7,false)
+      expect(views.ao).toBe(views.volumes)
+      expect(views.color.zoom).toEqual(views.ao.zoom)
+      expect(target.clone().project(views.color).y).toBeGreaterThan(0)
+      expect(target.clone().project(views.ao).y).toBeLessThan(0)
+      drawVolumes(canvas,views.volumes,model,'Rooms',undefined,undefined,0,false,false,'wires')
+    }
+    expect(ctx.stroke).toHaveBeenCalled()
+    expect(ctx.fillRect).toHaveBeenCalled()
+    expect(ctx.fill).not.toHaveBeenCalled()
+  }finally{vi.unstubAllGlobals()}
+})
 
 it('keeps the old row centers while the views grow past the row edges',()=>{
   const camera=new OrthographicCamera(-1,1,1,-1,.08,500)

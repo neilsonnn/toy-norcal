@@ -53,7 +53,8 @@ export function volumePose(b:Building,room:LifeState['rooms'][number],seed:numbe
 // A brief construction drawing. Project the envelope once per logical edge
 // and draw the vertex handles in screen space, independent of room scale.
 const outlineInk=['#2088ff','#ff3833','#00ee38','#ffe000']
-function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[number,number],view:Matrix4,px:number,supports:boolean){
+function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[number,number],view:Matrix4,px:number,mode:'outline'|'supports'|'wires'){
+  const wires=mode==='wires'
   const e=view.elements,eye=new Vector3(e[2],e[6],e[10]).normalize()
   const dir=new Vector3(),inner=new Vector3()
   const ring=(points:P[])=>points.length<=10?points:Array.from({length:8},(_,i)=>{
@@ -81,8 +82,9 @@ function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[n
     }
     // Wind the projected faces alike so the far wall and roof cannot
     // double the tint behind the frame. Keep the edge path separate.
-    const faces=new Path2D()
+    const faces=wires?undefined:new Path2D()
     const face=(points:P[])=>{
+      if(!faces)return
       const xy=points.map(project)
       const area=xy.reduce((sum,[x,y],j)=>{
         const [u,v]=next(xy,j)
@@ -94,7 +96,7 @@ function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[n
     }
     g.strokeStyle=g.fillStyle=outlineInk[i%outlineInk.length]
     g.beginPath()
-    if(supports){
+    if(mode!=='outline'){
       // Draw the piles and their landings with smaller corner markers.
       for(const {id,foot,head} of b.space.supports){
         if(id!==r.id)continue
@@ -107,7 +109,7 @@ function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[n
           face([p,next(foot,j),next(head,j),head[j]])
         })
       }
-      g.globalAlpha=.73
+      g.globalAlpha=wires?1:.73
       g.stroke()
       for(const [x,y] of vertices.values())g.fillRect(x-1.5*px,y-1.5*px,3*px,3*px)
       vertices.clear()
@@ -150,8 +152,10 @@ function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[n
       const eave=corners.find(q=>Math.abs(p[0]-q[0])+Math.abs(p[2]-q[2])<1e-5)??p
       path([base[j],f.toWorld(eave)])
     })
-    g.globalAlpha=.05
-    g.fill(faces)
+    if(faces){
+      g.globalAlpha=.05
+      g.fill(faces)
+    }
     // Slice each opening at its wall. Omit traffic clearance, the rear
     // façade and all furnishing/prop bounds.
     for(const v of b.space.volumes){
@@ -161,11 +165,12 @@ function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[n
       if(dir.normalize().dot(eye)<.16)continue
       const opening=ring(v.points.slice(0,n).map((p,k)=>mix(p,v.points[n+k],t)))
       path(opening,true)
+      if(wires)continue
       const pane=new Path2D()
       opening.forEach((p,j)=>j?pane.lineTo(...project(p)):pane.moveTo(...project(p)))
       g.fill(pane)
     }
-    g.globalAlpha=.85
+    g.globalAlpha=wires?1:.85
     g.stroke()
     g.globalAlpha=1
     for(const [x,y] of vertices.values())g.fillRect(Math.round(x-2.5*px),Math.round(y-2.5*px),5*px,5*px)
@@ -175,7 +180,7 @@ function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[n
 
 // The third panel is the same plan overlay on an empty canvas. Cache its
 // projection while the only motion in the study is foliage and smoke.
-export function volumePanel(canvas:HTMLCanvasElement,camera:Camera){
+export function volumePanel(canvas:HTMLCanvasElement,camera:Camera,wires=false){
   const projection=new Matrix4(),last=new Matrix4()
   let previous:Building|undefined
   return (b:Building,house:Matrix4)=>{
@@ -185,13 +190,13 @@ export function volumePanel(canvas:HTMLCanvasElement,camera:Camera){
       &&canvas.height===Math.round(canvas.clientHeight*d))return
     previous=b
     last.copy(projection)
-    drawVolumes(canvas,camera,b,'Rooms',house,undefined,0,false,false,'supports')
+    drawVolumes(canvas,camera,b,'Rooms',house,undefined,0,false,false,wires?'wires':'supports')
   }
 }
 
 /** Draw from the actual solver points after each camera update. Keeping
  * this in a separate canvas leaves glTF, PNG and glass captures clean. */
-export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:Layer,house?:Matrix4,life?:LifeState,seed=0,seams=false,filled=false,preview:PlanOverlay|'supports'=false){
+export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:Layer,house?:Matrix4,life?:LifeState,seed=0,seams=false,filled=false,preview:PlanOverlay|'supports'|'wires'=false){
   const g=el.getContext('2d')!
   const halo=filled?(getComputedStyle(el).getPropertyValue('--grid-gray').trim()||'#575757'):'#fff'
   const w=el.clientWidth,h=el.clientHeight,d=devicePixelRatio
@@ -206,10 +211,10 @@ export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:
     q.fromArray(p).applyMatrix4(matrix)
     return [(1+q.x)*w/2,(1-q.y)*h/2]
   }
-  if(preview==='outline'||preview==='supports'){
+  if(typeof preview==='string'){
     const view=camera.matrixWorldInverse.clone()
     if(house)view.multiply(house)
-    return drawPlanOutline(g,b,project,view,1,preview==='supports')
+    return drawPlanOutline(g,b,project,view,1,preview)
   }
   g.lineJoin='round';g.lineCap='round'
   function line(path:P[],width:number,alpha:number,loop=false,fill=0,dash=false){

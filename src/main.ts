@@ -35,6 +35,7 @@ if(hero){
 }
 const column=layout==='column'
 const study=layout==='study'
+const paired=study&&query.get('panels')==='2'
 const variant=column?query.get('variant'):null
 const columnVariant=variant==='outline'?'clean':variant==='clean'||variant==='sparse'||variant==='zenith'?variant:'overlay'
 const cabins=columnVariant==='clean'||columnVariant==='zenith'
@@ -75,7 +76,10 @@ const canvases=Array.from({length:rows},(_,row)=>{
 })
 if(rows>1&&(!sameHouse||study))document.body.classList.add('stacked')
 const initial=Number(query.get('design'))-1
-const order=coverScenes||study?coverOrder:cabins?filmOrder.slice(0,cleanCabins):filmOrder
+// The full Study film restored these two designs at the end of the cover cut.
+const encore=[51,56].map(n=>n-1)
+const order=paired?[...coverOrder.filter(id=>!encore.includes(id)),...encore]:
+  coverScenes||study?coverOrder:cabins?filmOrder.slice(0,cleanCabins):filmOrder
 let current=Math.max(0,order.indexOf(initial))
 const controller=new AbortController()
 const program=order.map(id=>library[id])
@@ -203,6 +207,7 @@ function navigate(dt:number){
 const {signal}=controller
 function sceneKey(params:URLSearchParams){
   const mode=params.get('layout')??'book'
+  if(mode==='study'&&params.get('panels')==='2')return 'study-pair'
   if(mode==='grid'&&params.get('phases')==='1')return 'phases'
   if(mode==='column'){
     const variant=params.get('variant')
@@ -366,9 +371,9 @@ async function start(){
   show(current)
   const {studio,gridCamera}=await import('./view/engine')
   if(grid)gridLettering=(await import('./view/masthead')).gridLettering
-  // The third panel is projected directly from the color view's building and camera.
+  // The plan is a transparent layer, either on the AO house or in its own row.
   const panel=study?canvases[2]:undefined
-  const rig=sameHouse||column||coverScenes?gridCamera(canvases[0],cabins ? .93 : 1,panel):undefined
+  const rig=sameHouse||column||coverScenes?gridCamera(canvases[0],cabins ? .93 : 1,panel,paired):undefined
   const scenes=canvases.filter(canvas=>canvas!==panel)
   engines=await Promise.all(scenes.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,phases?'phase':cabins?'cabins':comparison?views[i]:undefined,rig)))
   updateTheme()

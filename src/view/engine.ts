@@ -36,7 +36,7 @@ import {anchors,type Anchors} from './anchors'
 import {directEditing} from './direct'
 import {drawVolumes,volumePanel,type Layer,type PlanOverlay} from './volumes'
 import { framing } from './framing'
-import { studyCameras, studyFrame } from './study'
+import { studyCameras, studyFrame, studyOrbit } from './study'
 import { sequence, sunVector, type Sample } from './sequence'
 import { secondsPerDesign } from '../model/sequence'
 
@@ -58,11 +58,11 @@ export type Player={
 }
 // A single controller on the grid accepts gestures from every panel.
 // Only the first canvas owns the orthographic projection and framing.
-export function gridCamera(primary:HTMLCanvasElement,frameScale=1,panel?:HTMLCanvasElement){
+export function gridCamera(primary:HTMLCanvasElement,frameScale=1,panel?:HTMLCanvasElement,paired=false){
   const camera=new OrthographicCamera(-1,1,1,-1,.08,500)
   const controls=new OrbitControls(camera,primary.parentElement!)
-  const study=panel&&studyCameras(camera)
-  const drawStudy=panel&&study&&volumePanel(panel,study.volumes)
+  const study=panel&&studyCameras(camera,paired)
+  const drawStudy=panel&&study&&volumePanel(panel,study.volumes,paired)
   return {primary,camera,controls,frameScale,updatedAt:-1,study,drawStudy}
 }
 export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(id:string)=>void=()=>{},orbit:()=>void=()=>{},stacked=false,comparison?:'cover'|'ao'|'volumes'|'normal'|'phase'|'frame'|'cabins',rig?:ReturnType<typeof gridCamera>) {
@@ -99,7 +99,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   scene.fogNode=fog(paperColor.mul(paperWeight.div(fade.max(.00001))),fade)
   const primary=!rig||canvas===rig.primary
   const camera=rig?.camera??new OrthographicCamera(-1,1,1,-1,0.08,500)
-  const lens=primary&&rig?.study?rig.study.color:camera
+  const lens=rig?.study?(primary?rig.study.color:rig.study.ao):camera
   let cover=false,coverFoliage=1,textVisible=true,wireframe=false,clay=false
   let format='wide'
   let breakdown:ReturnType<typeof makeBreakdown>|undefined
@@ -225,7 +225,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     title?.resize(w,h,format)
     if(!primary){draw();return}
     const study=rig?.study&&studyFrame(w,h)
-    if(rig)controls.rotateSpeed=canvas.parentElement!.clientHeight/(study?.rowHeight??h)
+    if(rig)controls.rotateSpeed=rig.study?.paired?2:canvas.parentElement!.clientHeight/(study?.rowHeight??h)
     camera.left=-w/2;camera.right=w/2;camera.top=h/2;camera.bottom=-h/2
     if(framingData) {
       const ratio=baseZoom?camera.zoom/baseZoom:1
@@ -252,7 +252,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     const coverFrame=cover&&format==='hero'
     const restore=coverFrame&&az===undefined&&el===undefined
     // Match the Study recording when opening a fresh view or resetting the camera.
-    const [defaultAz,defaultEl]=rig?.study?[28.092413,15.739205]:bookView()?[12,7]:views.Isometric
+    const [defaultAz,defaultEl]=rig?.study?studyOrbit:bookView()?[12,7]:views.Isometric
     az??=defaultAz
     el??=defaultEl
     if(motion){motion.view(az,el);return}
@@ -360,6 +360,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     remove()
     design=next
     b=result
+    if(primary)rig?.study?.frameHouse(b)
     burning=false
     solid=boards(b.solid,sharedFilm?siteMaterial:solidMaterial)
     panes=frameOnly?undefined:boards(b.panes,paneMaterial,true)
@@ -675,7 +676,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     }else renderer.render(scene,lens)
   }
   function render(now:number,force=false) {
-    if(primary&&rig?.study)rig.study.sync(solid?.geometry.boundingBox?.max.y??0,showTrees)
+    if(rig?.study&&(primary||rig.study.paired))rig.study.sync(solid?.geometry.boundingBox?.max.y??0,rig.study.trees)
     const t=materials.elapsed.value
     materials.breeze.value=(motion?.current().sample.params.wind??design.lot.wind)*(2.65+0.53*Math.sin(t*0.93)+0.27*Math.sin(t*1.76))
     const flame=burning?.93+.065*Math.sin(t*5.1)+.043*Math.sin(t*11.43+Math.cos(t*4))+.036*Math.cos(t*19.2):0
@@ -867,6 +868,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     },
     trees(visible:boolean){
       showTrees=visible
+      if(primary&&rig?.study)rig.study.trees=visible
       if(yard)yard.trees.visible=visible
       probe?.trees(visible)
       lastProbe=-Infinity

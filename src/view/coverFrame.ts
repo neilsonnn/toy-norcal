@@ -9,7 +9,7 @@ export function frameView({camera,controls,study}:ReturnType<typeof gridCamera>,
     const width=camera.right-camera.left
     return study?Math.min(width,(camera.top-camera.bottom)*9/16):width
   }
-  const key=study?'norcal:study:frame:v1':'norcal:hero:frame:v2'
+  const key=study?.paired?'norcal:study-pair:frame:v1':study?'norcal:study:frame:v1':'norcal:hero:frame:v2'
   let frame=new URLSearchParams(location.hash.slice(1)).get('frame')
   // Bring the previous live crop onto the new pivot once. Explicit links
   // with their own framing and all subsequent manual pans stay exact.
