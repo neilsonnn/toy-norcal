@@ -15,7 +15,7 @@
   </main>
   <section id="paper" popover aria-label="Settings">
     <label class="global-speed">Global speed <input name="simulationSpeed" aria-label="Global speed" type="range" min="0" max="4" step="0.05" value="1.5"><output></output></label>
-    <div class="options"><button type="button" id="resetCamera">Reset camera</button><a id="switchLayout" href="?layout=film">Autoplay film ↗</a></div>
+    <div class="options"><button type="button" id="recenter" hidden>Recenter</button><button type="button" id="resetCamera">Reset camera</button><a id="switchLayout" href="?layout=film">Autoplay film ↗</a></div>
     <a id="phasesLink" href="?layout=grid&amp;phases=1">Three phases ↗</a>
     <a id="gridLink" href="?layout=grid">Four views ↗</a>
     <div id="coverFormat" role="group" aria-label="Cover format">
@@ -24,7 +24,9 @@
       <button type="button" data-format="square">Square</button>
       <button type="button" data-format="wide">Wide</button>
     </div>
+    <button type="button" id="showText" aria-pressed="true">Text <span>On</span></button>
     <button type="button" id="trees" aria-pressed="true">Trees <span>On</span></button>
+    <button type="button" id="aoTrees" aria-pressed="false">AO trees <span>Off</span></button>
     <button type="button" id="wireframe" aria-pressed="false">Wireframe <span>Off</span></button>
     <button type="button" id="clay" aria-pressed="false">Clay View <span>Off</span></button>
     <button type="button" id="definitions" aria-pressed="true">Building volumes <span>On</span></button>

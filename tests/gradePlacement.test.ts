@@ -13,7 +13,7 @@ it('keeps plant, rock and stump origins on the moving ground through slope rever
     stones:[{type:'pebble',id:'',p:[1,0,-4],size:[1,1,1],yaw:0}]
   }
   const cut=[true,false]
-  const yard=kit.plant(garden,undefined,undefined,undefined,undefined,cut)
+  const yard=kit.plant(garden,undefined,undefined,undefined,cut)
   function origin(name:string){
     const mesh=yard.group.getObjectByName(name) as InstancedMesh
     const m=new Matrix4()

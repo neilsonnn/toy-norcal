@@ -1,3 +1,4 @@
+import type {Flight} from './joinery'
 import { add, clamp, dot, lift, sub, type P } from './math'
 import { edges, type Edge, type Frame, type Layout } from './layout'
 import { entrance } from './openings'
@@ -42,4 +43,11 @@ export function clearWalks(paths:ReturnType<typeof walks>,x:number,z:number,radi
     z+=dz*(radius/d-1)
   }
   return {x,z}
+}
+
+// Project the same pitch for the planted roots and the instanced staircase.
+export function stepPitch(kind:Flight['kind'],style:Flight['style']){
+  const run=kind==='ladder'?.062:kind==='ramp'?.255:style==='dogleg'?.31:style==='suspended'?.216:.258
+  const drop=kind==='ladder'?.289:kind==='ramp'?.114:style==='wide'?.173:.198
+  return {run,drop}
 }

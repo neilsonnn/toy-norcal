@@ -6,7 +6,7 @@ import type {Entrance} from './openings'
 import type {Passage} from './passages'
 import type {Stage} from './joinery'
 
-type Volume=Box & {id:string;key:string;kind:'window'|'door'|'passage'|'prop';points:P[];solid?:Cell}
+type Volume=Box & {id:string;key:string;kind:'window'|'door'|'passage'|'prop';points:P[];solid?:Cell;wallT?:number}
 const whole=<T>(v:T|undefined):v is T=>v!==undefined
 function toLocal(c:Cell,f:Frame):Cell{
   const origin=f.toWorld([0,0,0])
@@ -62,6 +62,16 @@ function valley(volume:Cell,facet:P[],up:P,prior:boolean):Cell|undefined{
  * The wall, roof and detail passes share it. Nothing is serialized. */
 export class Spatial {
   readonly volumes:Volume[]=[]
+  // Keep pile envelopes separate from the clearance/collision solver.
+  readonly supports:{id:string;foot:P[];head:P[]}[]=[]
+  support(f:Frame,foot:P,head:P,width:number){
+    const w=width/2
+    const ring=(p:P)=>rect(-w,w,-w,w).map(([x,z])=>f.toWorld(add(p,[x,0,z])))
+    this.supports.push({id:f.region.id,foot:ring(foot),head:ring(head)})
+  }
+  landing(f:Frame,top:P[],depth:number){
+    this.supports.push({id:f.region.id,foot:top.map(p=>f.toWorld(lift(p,-depth))),head:top.map(f.toWorld)})
+  }
   readonly rooms:Room[]
   private peers=new Map<Frame,Peer[]>()
   constructor(layout:Layout){
@@ -85,21 +95,26 @@ export class Spatial {
     const peer=this.peers.get(host)?.find(p=>p.neighbor.frame===other)
     if(peer)peer.partition=edge
   }
-  private mark(f:Frame,points:P[],key:string,kind:Volume['kind']){
+  private mark(f:Frame,points:P[],key:string,kind:Volume['kind'],wallT?:number){
     const world=points.map(f.toWorld)
-    this.volumes.push({id:f.region.id,key,kind,points:world,...bounds(world)})
+    this.volumes.push({id:f.region.id,key,kind,points:world,wallT,...bounds(world)})
+  }
+  private opening(f:Frame,path:P[],out:P,inside:number,outside:number,key:string,kind:'door'|'window'){
+    // Retain the wall plane within the swept volume for the plan drawing.
+    this.mark(f,sweep(path,out,inside,outside),key,kind,inside/(inside+outside))
   }
   window(f:Frame,e:Edge,path:P[],key:string,depth=.21){
-    this.mark(f,sweep(path,e.out,.135,depth),key,'window')
+    this.opening(f,path,e.out,.135,depth,key,'window')
   }
   roofLight(f:Frame,path:P[],key:string){
-    this.mark(f,sweep(path,normal(path),.1,.1),key,'window')
+    this.opening(f,path,normal(path),.1,.1,key,'window')
   }
   traffic(f:Frame,d:Entrance,passages:Passage[]){
     const es=edges(f.path)
     if(d.active){
       const strip=wallStrip(f.region,d.edge,d.left-.07,d.right+.07,d.y-.1,d.h+.08)
-      this.mark(f,sweep(strip,d.edge.out,.65,1.05+ (f.region.deck==='none'?0:f.region.projection)),'entry','door')
+      const outside=1.05+(f.region.deck==='none'?0:f.region.projection)
+      this.opening(f,strip,d.edge.out,.65,outside,'entry','door')
     }
     for(const [i,p] of passages.entries()){
       const e=es[p.edge],strip=wallStrip(f.region,e,p.left-.04,p.right+.04,-.04,p.high)

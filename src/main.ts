@@ -1,7 +1,11 @@
 import cover from './view/cover.json'
+import { columnFrame, columnGrove, columnSeconds, cleanCabins } from './model/column'
+import { clearing } from './model/clearing'
 import { generate } from './model/generate'
+import { resolve } from './model/layout'
 import { paperControls, papers } from './view/paper'
-import { filmOrder, library } from './model/library'
+import { hash } from './model/math'
+import { coverOrder, filmOrder, library } from './model/library'
 import { lifePlan, timing, restored, housePhases } from './model/lifetime'
 import { sharedSite } from './model/sharedSite'
 import type { Engine } from './view/engine'
@@ -18,19 +22,33 @@ const lights=document.querySelectorAll<HTMLButtonElement>('#paper [data-light]')
 const hold=document.querySelector<HTMLButtonElement>('#hold')!
 const query=new URLSearchParams(location.search)
 const layout=query.get('layout')??'book'
+const hero=layout==='hero'
+if(hero){
+  document.title='Handmade Utopia — Cover framing'
+  document.body.classList.add('hero')
+  document.querySelector('#settings')!.before(caption)
+  query.set('paper','cover')
+}
+const column=layout==='column'
+const study=layout==='study'
+const variant=column?query.get('variant'):null
+const columnVariant=variant==='outline'||variant==='clean'?'clean':variant==='sparse'?'sparse':'overlay'
+if(column||study)document.body.classList.add('column')
 const phases=layout==='phases'||(layout==='grid'&&query.get('phases')==='1')
 const phaseColumn=[
   {index:1,name:'Window framing'},
   {index:2,name:'Lived in'},
   {index:5,name:'Buckling walls'},
 ]
-if(!query.has('paper')&&!query.has('dark'))query.set('paper',phases?'gray':'cover')
+if(!query.has('paper')&&!query.has('dark'))query.set('paper',phases||column||study?'gray':'cover')
 const film=query.get('layout')==='film'
 const grid=layout==='grid'&&!phases
-const sameHouse=grid||phases
+const stills=study||hero
+const comparison=grid||study
+const sameHouse=comparison||phases
 if(phases)document.body.classList.add('phases')
-const views=['cover','normal','ao','volumes'] as const
-const rows=phases?phaseColumn.length:grid?views.length:query.get('rows')==='3'?3:1
+const views=study?['normal','ao','volumes'] as const:['cover','normal','ao','volumes'] as const
+const rows=phases?phaseColumn.length:comparison?views.length:column||query.get('rows')==='3'?3:1
 const stride=sameHouse?1:rows
 if(grid){
   query.set('paper','cover')
@@ -42,71 +60,93 @@ const canvases=Array.from({length:rows},(_,row)=>{
   const view=row?canvas.cloneNode(false) as HTMLCanvasElement:canvas
   if(rows>1)view.setAttribute('aria-label',`NorCal house ${row+1}`)
   if(phases)view.setAttribute('aria-label',phaseColumn[row].name)
-  if(grid){
+  if(comparison){
     view.dataset.view=views[row]
     view.setAttribute('aria-label',views[row]+' view')
   }
   if(row)status.before(view)
   return view
 })
-if(rows>1&&!sameHouse)document.body.classList.add('stacked')
+if(rows>1&&(!sameHouse||study))document.body.classList.add('stacked')
 const initial=Number(query.get('design'))-1
-let current=Math.max(0,filmOrder.indexOf(initial))
+const order=hero?coverOrder:study?filmOrder.slice(0,10):columnVariant==='clean'?filmOrder.slice(0,cleanCabins):filmOrder
+let current=Math.max(0,order.indexOf(initial))
 const controller=new AbortController()
-const program=filmOrder.map(id=>library[id])
-const site=sharedSite(program)
+const program=order.map(id=>library[id])
+// Keep the same framing when cutting a shorter sequence.
+const site=sharedSite(filmOrder.map(id=>library[id]))
 // Share the framing and house placements, but vary the forest in each row.
-const sites=canvases.map((_,row)=>row&&!sameHouse
-  ? {...site,reference:{...site.reference,seed:site.reference.seed+row}}
-  : site)
+const sites=canvases.map((_,row)=>{
+  if(sameHouse||(!row&&!column))return site
+  const reference={...site.reference,seed:site.reference.seed+row}
+  return {...site,reference,fixedTrees:column?columnGrove(row,reference.seed,columnVariant):undefined}
+})
 const reel=program.map(doc=>{
   const placed=site.placements.get(doc)!
   const plan=lifePlan(placed,timing.buildSeconds,timing.clearSeconds,phases?'partial':'mixed',phases)
   const stops=phases?housePhases(plan):undefined
-  return {placed,plan,times:stops&&phaseColumn.map(({index})=>stops[index])}
+  // Use the original planting seed, species and tree count in the centered lot.
+  // Revisiting a cover gives the same grove, independent of playback order.
+  const coverSite=hero?{
+    ...site,
+    // Only the ground dressing changes. Keep the tree plan and camera independent.
+    reference:{...site.reference,seed:hash(doc.seed,'cover ground/'+doc.name)},
+    fixedTrees:clearing(doc,resolve(placed)).trees,
+  }:undefined
+  return {placed,plan,coverSite,times:stops&&phaseColumn.map(({index})=>stops[index])}
 })
 
 const useCover=query.get('paper')==='cover'
 let orbiting=useCover?cover.orbit:false
-let monochrome=(useCover||phases)&&!query.has('bw')?cover.monochrome:query.get('bw')!=='0'
+let monochrome=study?false:(useCover||phases)&&!query.has('bw')?cover.monochrome:query.get('bw')!=='0'
 let lighting:LightingMode=query.get('gi')==='1'?'gi':query.get('ao')==='0'?'off':'ao'
-let held=query.has('hold')?query.get('hold')!=='0':!film
+let held=query.has('hold')?query.get('hold')!=='0':!film&&!column&&!stills
 let engines:Engine[]=[]
 const sceneAt=(row:number)=>reel[(current+(sameHouse?0:row))%reel.length]
 function seek(){
   engines.forEach((engine,row)=>{
     const {plan,times}=sceneAt(row)
-    engine.seekAge(plan,times?.[row]??elapsed)
+    if(column&&!held){
+      const {time,overlay}=columnFrame(plan,elapsed,columnVariant)
+      engine.seekAge(plan,time,overlay)
+    }else engine.seekAge(plan,stills?plan.buildSeconds+.05:times?.[row]??elapsed)
   })
 }
 let elapsed=0,last=0,frame=0
 
 function show(index:number,build=false){
   current=index
-  caption.textContent=program[index].name
-  phasesLink.href='?layout=grid&phases=1&design='+(filmOrder[index]+1)
-  gridLink.href='?layout='+(grid?'square':'grid')+'&design='+(filmOrder[index]+1)
+  if(hero){
+    const url=new URL(location.href)
+    const design=String(order[index]+1)
+    caption.textContent='#'+design
+    url.searchParams.set('design',design)
+    history.replaceState(history.state,'',url)
+  }else caption.textContent=program[index].name
+  phasesLink.href='?layout=grid&phases=1&design='+(order[index]+1)
+  gridLink.href='?layout='+(grid?'square':'grid')+'&design='+(order[index]+1)
   if(!engines.length)return
   // Generate each house once. Each renderer owns its own mutable draw buffers.
   const model=sameHouse?generate(restored(reel[index].placed),true,!!reel[index].plan.clearSeconds):undefined
   engines.forEach((engine,row)=>{
-    const {placed,plan}=sceneAt(row)
-    engine.rebuild(placed,false,false,sites[row].reference,plan,sites[row],model)
+    const {placed,plan,coverSite}=sceneAt(row)
+    const lot=coverSite??sites[row]
+    engine.rebuild(placed,false,false,lot.reference,plan,lot,model)
   })
-  if((held||phases)&&!build)stand()
-  else elapsed=0
+  if((held||phases||stills)&&!build)stand()
+  else {elapsed=0;if(column)seek()}
   last=0
 }
 
 function stand(){
   const {plan}=reel[current]
-  elapsed=plan.buildSeconds+.05
+  elapsed=stills?0:plan.buildSeconds+.05
   seek()
   last=0
 }
 
 function updateHold(){
-  hold.textContent=phases?(held?'Play sequence':'Hold house'):(held?'Play film':'Hold house')
+  hold.textContent=phases||hero?(held?'Play sequence':'Hold house'):(held?'Play film':'Hold house')
 }
 function updatePalette(){
   palette.setAttribute('aria-pressed',String(monochrome))
@@ -117,12 +157,13 @@ function updateLight(){
   for(const button of lights)button.setAttribute('aria-pressed',String(lighting===button.dataset.light))
   engines.forEach(engine=>engine.lightingMode(lighting))
 }
-const wrap=(index:number)=>(index+reel.length)%reel.length
+const cycleLength=column?Math.ceil(reel.length/rows)*rows:reel.length
+const wrap=(index:number)=>((index%cycleLength+cycleLength)%cycleLength)%reel.length
 let target:number|undefined
 let rebuilding=false
 function step(delta:number){
   const index=wrap((target??current)+delta*stride)
-  if(!engines.length||sameHouse){
+  if(!engines.length||sameHouse||column||hero){
     show(index)
     if(engines.length&&grid&&!held)stand()
     return
@@ -169,13 +210,16 @@ gridLink.textContent=grid?'Single cover ↗':'Four views ↗'
 const switchLayout=document.querySelector<HTMLAnchorElement>('#switchLayout')!
 switchLayout.href=film?'?layout=book':'?layout=film'
 switchLayout.textContent=film?'Book cover ↗':'Autoplay film ↗'
+const recenter=document.querySelector<HTMLButtonElement>('#recenter')!
+recenter.hidden=!hero
+recenter.addEventListener('click',()=>engines[0]?.recenter(),{signal})
 document.querySelector('#resetCamera')!.addEventListener('click',()=>{
   orbiting=false
   updateOrbit()
   engines.forEach(engine=>engine.fit())
 },{signal})
 const formatButtons=document.querySelectorAll<HTMLButtonElement>('#coverFormat [data-format]')
-let format=rows===1&&(layout==='book'||layout==='square')?layout:'wide'
+let format=hero?'hero':rows===1&&(layout==='book'||layout==='square')?layout:'wide'
 function updateFormat(){
   document.documentElement.classList.toggle('book',format!=='wide')
   document.documentElement.classList.toggle('square',format==='square')
@@ -187,26 +231,45 @@ for(const button of formatButtons)button.addEventListener('click',()=>{
   updateFormat()
 },{signal})
 updateFormat()
+const textButton=document.querySelector<HTMLButtonElement>('#showText')!
+let showText=query.has('text')?query.get('text')!=='0':!comparison
+let gridLettering:(()=>string)|undefined
+let gridType:string|undefined
+function updateText(){
+  textButton.setAttribute('aria-pressed',String(showText))
+  textButton.querySelector('span')!.textContent=showText?'On':'Off'
+  if(gridLettering){
+    if(showText)gridType??=gridLettering()
+    document.body.style.setProperty('--grid-type',showText&&gridType?gridType:'none')
+  }
+  engines.forEach(engine=>engine.lettering(showText))
+}
+textButton.addEventListener('click',()=>{showText=!showText;updateText()},{signal})
+updateText()
 const treeButton=document.querySelector<HTMLButtonElement>('#trees')!
-let trees=query.get('trees')!=='0'
+const aoTreeButton=document.querySelector<HTMLButtonElement>('#aoTrees')!
+let trees=query.get('trees')!=='0',aoTrees=query.get('aoTrees')==='1'
 function updateTrees(){
-  treeButton.setAttribute('aria-pressed',String(trees))
-  treeButton.querySelector('span')!.textContent=trees?'On':'Off'
-  engines.forEach(engine=>engine.trees(trees))
+  for(const [button,on] of [[treeButton,trees],[aoTreeButton,aoTrees]] as const){
+    button.setAttribute('aria-pressed',String(on))
+    button.querySelector('span')!.textContent=on?'On':'Off'
+  }
+  engines.forEach((engine,i)=>engine.trees(study?i===0&&trees:grid&&views[i]==='ao'?aoTrees:trees))
 }
 treeButton.addEventListener('click',()=>{trees=!trees;updateTrees()},{signal})
+aoTreeButton.addEventListener('click',()=>{aoTrees=!aoTrees;updateTrees()},{signal})
 updateTrees()
 const updateTheme=paperControls(query,signal,(settings,print,wire,clay,definitions,seams)=>{
   engines.forEach((engine,i)=>{
-    if(!grid)return engine.backdrop(settings,print,wire,clay,definitions,seams)
+    if(!comparison)return engine.backdrop(settings,print,wire,clay,definitions,seams)
     switch(views[i]){
       case 'cover':return engine.backdrop(settings,true)
       case 'ao':{
-        const background=getComputedStyle(document.body).backgroundColor
+        const background=study?papers.gray.background:getComputedStyle(document.body).backgroundColor
         return engine.backdrop({...settings,background,fill:69,shadows:62,fade:false,stove:false},false,true,true)
       }
       case 'volumes':return engine.backdrop({...settings,background:papers.gray.background,fade:false,stove:false},false,false,true,true)
-      case 'normal':return engine.backdrop({...settings,...papers.gray})
+      case 'normal':return engine.backdrop({...(study?papers.cover:settings),...papers.gray})
     }
   })
 },()=>{
@@ -222,6 +285,15 @@ next.addEventListener('click',()=>step(1),{signal})
 document.addEventListener('visibilitychange',()=>{last=0},{signal})
 window.addEventListener('keydown',e=>{
   if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target instanceof HTMLInputElement)return
+  if(hero&&e.code==='KeyR'){
+    if(!e.repeat)recenter.click()
+    return
+  }
+  if(hero&&e.code==='Space'&&!(e.target instanceof HTMLButtonElement)){
+    e.preventDefault()
+    if(!e.repeat)hold.click()
+    return
+  }
   if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return
   e.preventDefault()
   if(!e.repeat)step(e.key==='ArrowLeft'?-1:1)
@@ -241,7 +313,15 @@ for(const button of lights)button.addEventListener('click',()=>{
 hold.addEventListener('click',()=>{
   held=!held
   updateHold()
+  if(hero){
+    last=0
+    const url=new URL(location.href)
+    url.searchParams.set('hold',held?'1':'0')
+    history.replaceState(history.state,'',url)
+    return
+  }
   if(held&&target===undefined&&!rebuilding)stand()
+  else if(column){elapsed=0;last=0;seek()}
 },{signal})
 
 function tick(now:number){
@@ -252,17 +332,19 @@ function tick(now:number){
     last=now
   }else if(!document.hidden&&!held&&speed>0){
     const {plan}=reel[current]
-    if(last)elapsed+=(now-last)*.001*speed
+    // Column cuts run on the presentation clock. Wind continues at the chosen simulation speed.
+    const duration=hero?1.5:study?1:column?columnSeconds[columnVariant]:plan.duration
+    if(last)elapsed+=(now-last)*.001*(column||stills?1:speed)
     last=now
-    if(elapsed>=plan.duration){
+    if(elapsed>=duration){
       // Preserve fractional frames at the cut, even on slow devices.
-      const advance=Math.floor(elapsed/plan.duration)
-      const remainder=elapsed%plan.duration
+      const advance=Math.floor(elapsed/duration)
+      const remainder=elapsed%duration
       show(wrap(current+advance*stride))
       elapsed=remainder
       last=now
     }
-    if(!phases)seek()
+    if(!phases&&!stills)seek()
   }else last=0
   frame=requestAnimationFrame(tick)
 }
@@ -273,19 +355,40 @@ async function start(){
   updateHold()
   show(current)
   const {studio,gridCamera}=await import('./view/engine')
-  if(grid){
-    const {gridLettering}=await import('./view/masthead')
-    document.body.style.setProperty('--grid-type',gridLettering())
-  }
-  const rig=sameHouse?gridCamera(canvases[0]):undefined
-  engines=await Promise.all(canvases.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,phases?'phase':grid?views[i]:undefined,rig)))
+  if(grid)gridLettering=(await import('./view/masthead')).gridLettering
+  // The third panel is projected directly from the color view's building and camera.
+  const panel=study?canvases[2]:undefined
+  const rig=sameHouse||column||hero?gridCamera(canvases[0],study ? .94 : columnVariant==='clean' ? .93 : 1,panel):undefined
+  const scenes=canvases.filter(canvas=>canvas!==panel)
+  engines=await Promise.all(scenes.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,phases?'phase':comparison?views[i]:undefined,rig)))
   updateOrbit()
   updateTheme()
   updateFormat()
+  updateText()
   updateTrees()
   updatePalette()
   updateLight()
   show(current)
+  if(hero&&rig){
+    const label=document.createElement('label')
+    label.innerHTML='Foliage <input type="range" aria-label="Foliage brightness" min="0" max="100" step="1"><output></output>'
+    treeButton.after(label)
+    const foliage=label.querySelector('input')!
+    foliage.value=query.get('foliage')??'30'
+    function updateFoliage(){
+      label.querySelector('output')!.value=foliage.value+'%'
+      engines[0].foliageExposure(foliage.valueAsNumber/100)
+    }
+    foliage.addEventListener('input',updateFoliage,{signal})
+    foliage.addEventListener('change',()=>{
+      const url=new URL(location.href)
+      url.searchParams.set('foliage',foliage.value)
+      history.replaceState(history.state,'',url)
+    },{signal})
+    updateFoliage()
+    const {frameCover}=await import('./view/coverFrame')
+    frameCover(rig,signal,engines[0].recenter)
+  }
   status.hidden=true
   frame=requestAnimationFrame(tick)
 }

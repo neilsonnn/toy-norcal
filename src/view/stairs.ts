@@ -1,3 +1,4 @@
+import {stepPitch} from '../model/access'
 import {BoxGeometry,BufferAttribute,DynamicDrawUsage,InstancedBufferAttribute,InstancedMesh,Matrix4,Vector3} from 'three/webgpu'
 import type {Palette} from '../autoroad/palette'
 import {propMaterial} from '../autoroad/surface'
@@ -77,8 +78,7 @@ export function adaptiveStairs(b:Building,plan:Plan,palette:Palette){
       const [cx,cy,cz]=displaced(frame,field,life,landing,true)
       const ladder=kind==='ladder',ramp=kind==='ramp'
       const rope=style==='suspended',wide=style==='wide',dogleg=style==='dogleg'
-      const run=ladder?.062:ramp?.255:dogleg?.31:rope?.216:.258
-      const drop=ladder?.289:ramp?.114:wide?.173:.198
+      const {run,drop}=stepPitch(kind,style)
       const [dx,,dz]=out,[ux,uy,uz]=across,side=ladder?.332:rope?.4:.493
       const stain=1-decayDarkening*.77*woodWear(decay)
       const soil=(x:number,z:number)=>b.layout.ground(x,z)+height(x,z)-rise

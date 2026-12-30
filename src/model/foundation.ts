@@ -22,6 +22,7 @@ function leg(c:Carpenter,top:P,thickness:number) {
   const w=thickness+.19+c.rand()*.09
   c.stone(foot,[w,h,w*.93],'Rock_Square_l_10',c.rand()*2)
   if(!c.broken(top,r.gaps*0.75)) {
+    c.space.support(c.frame,foot,top,thickness)
     c.out.solid.mark('piles',()=>{
       const base=mix(foot,top,Math.min(.45,h*.59/Math.max(.01,rise)))
       // Bury a short end on tight uphill corners so both anchors survive.
@@ -236,6 +237,7 @@ export function porch(c:Carpenter,d:Entrance) {
         const panel=[mix(a,m,s),mix(a,m,t),mix(b,q,t),mix(b,q,s)]
         if(!c.broken(avg(panel),r.gaps))c.out.solid.mark('decking',()=>c.slab(panel,[0,0.083,0],c.tint(silver),0.009))
       }
+      if(!balcony&&r.dock!=='above')c.space.landing(c.frame,[a,b,q,m],.12)
       c.stream('deckFrame'+i)
       c.out.solid.mark('joists',()=>c.beam(lift(m,-0.132),lift(q,-0.132),0.145,0.194,c.accent,up,0.011))
       for(const [p,top] of [[m,a],[q,b]]){

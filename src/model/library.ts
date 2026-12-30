@@ -184,3 +184,8 @@ export const filmOrder=[
   ...heroes.slice(opener),...heroes.slice(0,opener),
   ...library.slice(0,firstHero).map((_,i)=>i),
 ]
+
+// These are the one-based design numbers on the cover. Follow the selected
+// opening with the remaining designs in their usual film order.
+const openingCovers=[54,57,58,53,51,5,6,8,9,25,43,40,55].map(number=>number-1)
+export const coverOrder=[...openingCovers,...filmOrder.filter(id=>!openingCovers.includes(id))]

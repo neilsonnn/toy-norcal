@@ -1,3 +1,4 @@
+import type {Placement} from '../autoroad/layout'
 import {walks} from './access'
 import {enclosure,runoff} from './envelope'
 import {gradeVector,resolve,wallHeight,type Layout} from './layout'
@@ -5,6 +6,8 @@ import {restored} from './lifetime'
 import {add,at,lift,unit,type P} from './math'
 import {axisOf,roofAt} from './profile'
 import {lot,section,type Design,type Lot} from './recipe'
+
+export type SharedSite=ReturnType<typeof sharedSite>&{fixedTrees?:readonly Placement[]}
 
 type SiteSettings=Lot&{seed:number;width:number;depth:number}
 export const sharedSiteSettings:SiteSettings={

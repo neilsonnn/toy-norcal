@@ -171,11 +171,14 @@ function shelf(c:Carpenter){
 function stoop(c:Carpenter){
   const x=-c.r.span/2,z=-c.r.depth/2
   const lip=x-1.218
+  c.space.landing(c.frame,[[x,-.062,z-.26],[lip,-.062,z-.26],[lip,-.062,.426],[x,-.062,.426]],.15)
   c.stage='Details'
   c.out.solid.mark('piles',()=>{
     for(const u of [z-.115,.29]){
       const p:P=[lip+.117,-.172,u]
-      c.tube(c.drop(add(p,[-.12,0,c.hand(.16)]),-.115),p,.085,wood,7,.069)
+      const foot=c.drop(add(p,[-.12,0,c.hand(.16)]),-.115)
+      c.space.support(c.frame,foot,p,.17)
+      c.tube(foot,p,.085,wood,7,.069)
     }
   })
   c.out.solid.mark('joists',()=>{

@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, Color, Mesh, PerspectiveCamera, PostProcessing, UnsignedByteType, Vector2,
+  AdditiveBlending, Color, Mesh, PerspectiveCamera, PostProcessing, RedFormat, UnsignedByteType, Vector2,
   type Material, type Node, type OrthographicCamera, type Scene, type TextureNode, type WebGPURenderer,
 } from 'three/webgpu'
 import { diffuseColor, float, Fn, mix, mrt, normalView, output, pass, sample, uniform, viewportSize, uv, vec2, vec3, vec4 } from 'three/tsl'
@@ -13,21 +13,30 @@ type Bounce=ReturnType<typeof ssgi>&{
 }
 
 export type LightingMode='ao'|'gi'|'off'
-export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCamera,mobile:boolean,paper:Node,fade:Node,paperWeight:Node,gridClay=false){
+export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCamera,mobile:boolean,paper:Node,fade:Node,paperWeight:Node,gridClay=false,hasTitle=false){
   const source=pass(scene,camera,{samples:0})
   // Additive smoke should leave the underlying buffers alone. The shadow
   // catcher still supplies a normal and depth, even on unshadowed paper.
   const solid=uniform(1).onObjectUpdate(({material})=>material?.blending===AdditiveBlending?0:1)
   const fades=uniform(1).onObjectUpdate(({material})=>material&&'fog' in material&&material.fog===false?0:1)
+  // Geometry occludes the type. The catcher only shades its paper, so the
+  // same shadow is never also subtracted from the lettering's coverage.
+  const occluder=uniform(1).onObjectUpdate(({material})=>material&&'isShadowNodeMaterial' in material?0:1)
   const buffers=mrt({
     output,
     normals:vec4(normalView.mul(.5).add(.5),1).mul(solid),
     albedo:vec4(diffuseColor.rgb.mul(fade.mul(fades).oneMinus()),paperWeight.mul(fades).oneMinus()).mul(solid),
   })
+  if(hasTitle)buffers.outputNodes.lettering=vec4(0,0,0,output.a.mul(occluder).mul(solid))
   source.setMRT(buffers)
   const beauty=source.getTextureNode(),depth=source.getTextureNode('depth')
   const normals=source.getTextureNode('normals'),albedo=source.getTextureNode('albedo')
   normals.value.type=albedo.value.type=UnsignedByteType
+  const lettering=hasTitle?source.getTextureNode('lettering'):undefined
+  if(lettering){
+    lettering.value.type=UnsignedByteType
+    lettering.value.format=RedFormat
+  }
   const normal=sample(coord=>normals.sample(coord).rgb.mul(2).sub(1))
 
   // The add-on reads a perspective FOV for its world-space radius. Use
@@ -91,15 +100,17 @@ export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCa
   const plain={ao:outputFor(ambient),gi:outputFor(shaded)}
   // Map the finished image to dark ink and unprinted kraft paper. Keep
   // grain fixed in screen space, including while the camera is turning.
+  const accent=uniform(new Color(0xf0aa62))
+  const stock=lettering?mix(paper,accent,lettering.sample(center).r):paper
   const print=(rgb:Node)=>{
     const pixel=center.mul(viewportSize).floor()
     const grain=pixel.dot(vec2(.06711056,.00583715)).fract().mul(52.982).fract().sub(.5)
     const value=rgb.dot(vec3(.2126,.7152,.0722))
     const tone=value.add(grain.mul(.009)).smoothstep(.009,.109)
     const ink=vec3(.013,.011,.012)
-    const paperTone=mix(ink,paper,tone).mul(grain.mul(.085).add(1))
+    const paperTone=mix(ink,stock,tone).mul(grain.mul(.085).add(1))
     const fire=rgb.r.sub(rgb.g).smoothstep(.13,.65)
-    return outputFor(mix(paperTone,uniform(new Color(0xf0aa62)),fire))
+    return outputFor(mix(paperTone,accent,fire))
   }
   const printed={ao:print(ambient),gi:print(shaded),off:print(beautyAt.rgb)}
   const keyed=new WeakSet<Material>()

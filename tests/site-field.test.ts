@@ -1,6 +1,8 @@
 import {describe,it,expect} from 'vitest'
 import {update} from '../src/model/compose'
 import {resolve} from '../src/model/layout'
+import {generate} from '../src/model/generate'
+import {restored} from '../src/model/lifetime'
 import {filmOrder,library} from '../src/model/library'
 import {forestCycle,stumpLifetimes} from '../src/model/forestCycle'
 import {movingRooms,originalCoop as coop} from '../src/model/rooms'
@@ -32,6 +34,22 @@ describe('anchored site',()=>{
       expect(sample(0).plantMask).toEqual(start.plantMask)
       expect(sample(0).changed).toBe(false)
     }
+  })
+  it('keeps the pine outside the weaving room off its projecting porch, even after clearance',()=>{
+    const house=library.find(d=>d.name==='The last stripe')!
+    const {reference,placements}=sharedSite([house])
+    const field=siteField(reference,reference,false,true)
+    const building=generate(restored(placements.get(house)!),true,true)
+    const {garden,treeMask}=field.sample(building,0)
+    // This planted root sits on the custom porch, well outside the wall.
+    const i=garden.trees.findIndex(t=>Math.hypot(t.x+.498,t.z-2.217)<.01)
+    expect(i).toBeGreaterThanOrEqual(0)
+    const {x,z}=garden.trees[i]
+    expect(occupancy(building.layout).distance(x,z)).toBeGreaterThan(.6)
+    expect(treeMask[i]).toBe(false)
+    expect(treeMask.filter(Boolean).length).toBeGreaterThanOrEqual(5)
+    expect(field.sample(building,0,1,1,1).treeMask[i]).toBe(false)
+    expect(field.sample(resolve(reference),0).treeMask[i]).toBe(false)
   })
   it('permanently removes only the roots claimed by each successive footprint',()=>{
     const {reference,placements}=sharedSite(library)

@@ -11,6 +11,7 @@ import type {Building} from '../model/generate'
 
 export const layers=['Off','Rooms','Windows','Props','Access'] as const
 export type Layer=typeof layers[number]
+export type PlanOverlay=boolean|'outline'
 export const ink=['#4f77fb','#fb6741','#0cad91','#be59d9','#d69515','#117da5']
 // Definitions stay in the original house coordinates, like the timber batch.
 // Sample roof spans between joints so a ridge can bow between its end points.
@@ -49,9 +50,148 @@ export function volumePose(b:Building,room:LifeState['rooms'][number],seed:numbe
   return {floor,roof,path,wall:(p:P)=>displaced(f,field,room,p),standing:removal<.25&&!room.collapse}
 }
 
+// A brief construction drawing. Project the envelope once per logical edge
+// and draw the vertex handles in screen space, independent of room scale.
+const outlineInk=['#2088ff','#ff3833','#00ee38','#ffe000']
+function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[number,number],view:Matrix4,px:number,supports:boolean){
+  const e=view.elements,eye=new Vector3(e[2],e[6],e[10]).normalize()
+  const dir=new Vector3(),inner=new Vector3()
+  const ring=(points:P[])=>points.length<=10?points:Array.from({length:8},(_,i)=>{
+    const t=i*points.length/8,j=Math.floor(t)
+    return mix(points[j],next(points,j),t-j)
+  })
+  g.save()
+  g.lineWidth=1.5*px
+  g.lineCap='butt'
+  g.lineJoin='miter'
+  g.setLineDash([])
+  g.globalAlpha=1
+  b.layout.active.forEach((f,i)=>{
+    const r=f.region,base=ring(f.base),rim=ring(crown(r))
+    const vertices=new Map<string,[number,number]>()
+    const point=(p:P)=>{
+      const [x,y]=project(p)
+      const key=Math.round(x/px)+','+Math.round(y/px)
+      vertices.set(key,[x,y])
+      return [x,y] as const
+    }
+    const path=(pts:P[],closed=false)=>{
+      pts.forEach((p,j)=>j?g.lineTo(...point(p)):g.moveTo(...point(p)))
+      if(closed)g.closePath()
+    }
+    // Wind the projected faces alike so the far wall and roof cannot
+    // double the tint behind the frame. Keep the edge path separate.
+    const faces=new Path2D()
+    const face=(points:P[])=>{
+      const xy=points.map(project)
+      const area=xy.reduce((sum,[x,y],j)=>{
+        const [u,v]=next(xy,j)
+        return sum+x*v-y*u
+      },0)
+      if(area<0)xy.reverse()
+      xy.forEach(([x,y],j)=>j?faces.lineTo(x,y):faces.moveTo(x,y))
+      faces.closePath()
+    }
+    g.strokeStyle=g.fillStyle=outlineInk[i%outlineInk.length]
+    g.beginPath()
+    if(supports){
+      // Draw the piles and their landings with smaller corner markers.
+      for(const {id,foot,head} of b.space.supports){
+        if(id!==r.id)continue
+        path(foot,true)
+        path(head,true)
+        face(foot)
+        face(head)
+        foot.forEach((p,j)=>{
+          path([p,head[j]])
+          face([p,next(foot,j),next(head,j),head[j]])
+        })
+      }
+      g.globalAlpha=.73
+      g.stroke()
+      for(const [x,y] of vertices.values())g.fillRect(x-1.5*px,y-1.5*px,3*px,3*px)
+      vertices.clear()
+      g.beginPath()
+    }
+    path(base,true)
+    face(base)
+    const panels=pitched(r)||r.roof==='flat'?slopes(r,rim).panels:[]
+    const corners=panels.flat()
+    // Project each roof edge down to the floor, including split gables.
+    for(const panel of panels.length?panels:[rim]){
+      const upper=panel.map(f.toWorld)
+      const lower=panel.map(([x,,z])=>f.toWorld([x/(1+r.flare),0,z/(1+r.flare)]))
+      face(upper)
+      upper.forEach((p,j)=>face([p,next(upper,j),next(lower,j),lower[j]]))
+    }
+    if(panels.length){
+      for(const panel of panels)path(panel.map(f.toWorld),true)
+    }else{
+      path(rim.map(f.toWorld),true)
+      // Keep just the silhouette of round roofs instead of tessellating the dome.
+      if(r.roof==='dome'){
+        const {shoulder,peak}=domeCourses(r,rim)
+        const ribs=rim.map((p,j)=>[p,shoulder[j],peak].map(f.toWorld)).filter((_,j)=>j%2===0)
+        ribs.forEach((rib,j)=>{
+          path(rib)
+          const neighbor=next(ribs,j)
+          face([...rib,neighbor[1],neighbor[0]])
+        })
+      }else if(r.roof!=='none'){
+        const {peak}=pavilion(r,rim)
+        rim.forEach((p,j)=>{
+          const q=next(rim,j)
+          path([p,peak(p)].map(f.toWorld))
+          face([p,q,peak(q),peak(p)].map(f.toWorld))
+        })
+      }
+    }
+    rim.forEach((p,j)=>{
+      const eave=corners.find(q=>Math.abs(p[0]-q[0])+Math.abs(p[2]-q[2])<1e-5)??p
+      path([base[j],f.toWorld(eave)])
+    })
+    g.globalAlpha=.05
+    g.fill(faces)
+    // Slice each opening at its wall. Omit traffic clearance, the rear
+    // façade and all furnishing/prop bounds.
+    for(const v of b.space.volumes){
+      if(v.id!==r.id||(v.kind!=='door'&&v.kind!=='window')||v.wallT===undefined)continue
+      const n=v.points.length/2,t=v.wallT
+      dir.fromArray(v.points[n]).sub(inner.fromArray(v.points[0]))
+      if(dir.normalize().dot(eye)<.16)continue
+      const opening=ring(v.points.slice(0,n).map((p,k)=>mix(p,v.points[n+k],t)))
+      path(opening,true)
+      const pane=new Path2D()
+      opening.forEach((p,j)=>j?pane.lineTo(...project(p)):pane.moveTo(...project(p)))
+      g.fill(pane)
+    }
+    g.globalAlpha=.85
+    g.stroke()
+    g.globalAlpha=1
+    for(const [x,y] of vertices.values())g.fillRect(Math.round(x-2.5*px),Math.round(y-2.5*px),5*px,5*px)
+  })
+  g.restore()
+}
+
+// The third panel is the same plan overlay on an empty canvas. Cache its
+// projection while the only motion in the study is foliage and smoke.
+export function volumePanel(canvas:HTMLCanvasElement,camera:Camera){
+  const projection=new Matrix4(),last=new Matrix4()
+  let previous:Building|undefined
+  return (b:Building,house:Matrix4)=>{
+    projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(house)
+    const d=devicePixelRatio
+    if(b===previous&&last.equals(projection)&&canvas.width===Math.round(canvas.clientWidth*d)
+      &&canvas.height===Math.round(canvas.clientHeight*d))return
+    previous=b
+    last.copy(projection)
+    drawVolumes(canvas,camera,b,'Rooms',house,undefined,0,false,false,'supports')
+  }
+}
+
 /** Draw from the actual solver points after each camera update. Keeping
  * this in a separate canvas leaves glTF, PNG and glass captures clean. */
-export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:Layer,house?:Matrix4,life?:LifeState,seed=0,seams=false,filled=false){
+export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:Layer,house?:Matrix4,life?:LifeState,seed=0,seams=false,filled=false,preview:PlanOverlay|'supports'=false){
   const g=el.getContext('2d')!
   const halo=filled?(getComputedStyle(el).getPropertyValue('--grid-gray').trim()||'#575757'):'#fff'
   const w=el.clientWidth,h=el.clientHeight,d=devicePixelRatio
@@ -65,6 +205,11 @@ export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:
   const project=(p:P):[number,number]=>{
     q.fromArray(p).applyMatrix4(matrix)
     return [(1+q.x)*w/2,(1-q.y)*h/2]
+  }
+  if(preview==='outline'||preview==='supports'){
+    const view=camera.matrixWorldInverse.clone()
+    if(house)view.multiply(house)
+    return drawPlanOutline(g,b,project,view,1,preview==='supports')
   }
   g.lineJoin='round';g.lineCap='round'
   function line(path:P[],width:number,alpha:number,loop=false,fill=0,dash=false){
@@ -87,7 +232,8 @@ export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:
     const [x,y,z]=normal(path)
     g.save()
     g.globalCompositeOperation='destination-over'
-    g.globalAlpha=.07+.12*Math.abs(x*.7+y*.64+z*.31)
+    const facing=Math.abs(x*.7+y*.64+z*.31)
+    g.globalAlpha=preview?.155+.19*facing:.07+.12*facing
     g.beginPath()
     path.forEach((p,i)=>i?g.lineTo(...project(p)):g.moveTo(...project(p)))
     g.closePath()
@@ -114,14 +260,14 @@ export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:
     }
     const pose=poses.get(r.id)
     const state=life?.rooms.find(room=>room.id===r.id)
-    if(filled&&state&&state.built<buildAt.Footings)return
+    if(filled&&!preview&&state&&state.built<buildAt.Footings)return
     const base=pose?f.base.map(pose.floor):f.base
-    if(filled&&pose?.standing&&state&&state.built>=buildAt.Windows){
+    if(filled&&pose?.standing&&state&&(preview||state.built>=buildAt.Windows)){
       // Openings use the solver's actual clearance volumes, including
       // circular windows, corner returns and the entry's landing depth.
       for(const v of b.space.volumes){
         if(v.id!==r.id||v.kind==='passage'||v.key.includes(':support'))continue
-        if(v.kind==='prop'&&state.built<buildAt.Details)continue
+        if(!preview&&v.kind==='prop'&&state.built<buildAt.Details)continue
         const half=v.points.length/2
         // Some props store corners in rows, others in perimeter order.
         // Match both rings so the faces never cross at a diagonal.

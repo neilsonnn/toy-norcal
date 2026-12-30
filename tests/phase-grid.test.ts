@@ -17,7 +17,7 @@ it('finishes the first row occupied and shows weathering, a failed corner and a 
     expect(states[5].rooms.every(r=>r.decay===1)).toBe(true)
     expect(states.map(s=>s.rooms[0].step)).toEqual([0,0,0,0,4,8])
     expect(states[5].rooms[0].fall?.extent).toBe(2)
-    expect(states.map(s=>s.removal)).toEqual([0,0,0,0,0,3/8])
+    expect(states.map(s=>s.removal)).toEqual([0,0,0,0,0,2/8])
     expect(states.every(s=>s.rooms.every(r=>!r.collapse&&r.fall&&r.fall.extent<=2))).toBe(true)
   }
 })

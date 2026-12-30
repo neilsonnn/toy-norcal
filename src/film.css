@@ -21,6 +21,7 @@ main {position:relative}
 .stacked main {cursor:none;display:grid;grid-template-rows:repeat(3,minmax(0,1fr));grid-template-columns:minmax(0,1fr)}
 .stacked canvas {min-height:0;min-width:0;pointer-events:none}
 .stacked footer {display:none}
+.column main {width:min(100vw,56.25dvh);aspect-ratio:9/16;place-self:center;min-height:0}
 canvas {display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 canvas:active {cursor:grabbing}
 p {position:absolute;inset:50% 0 auto;margin:0;text-align:center}
@@ -113,7 +114,8 @@ nav button {flex:0 0 44px;font-size:13px}
 canvas.definitions[hidden] {display:none}
 canvas.definitions {position:absolute;pointer-events:none;z-index:1}
 :root:not(.clay) :is(#definitions,#intersections) {display:none}
-#trees,#wireframe,#clay,#definitions,#intersections {display:flex;justify-content:space-between;align-items:center;width:100%;min-height:36px}
+#aoTrees,#showText {display:none}
+.cover body:not(.phases) #showText,#trees,.comparison #aoTrees,#wireframe,#clay,#definitions,#intersections {display:flex;justify-content:space-between;align-items:center;width:100%;min-height:36px}
 .clay :is(#finishes label:has(input[type=color]),.lighting,#palette,.effect:has(#fade),.effect:has(#stove)) {display:none}
 :root.cover {--ink:#201d1e}
 .cover footer {color:#f0aa62;font-weight:600}
@@ -142,6 +144,12 @@ canvas.definitions {position:absolute;pointer-events:none;z-index:1}
   aspect-ratio:1;
 }
 .cover.book main canvas {position:absolute;inset:0}
+.cover.book body.hero {grid-template-rows:minmax(0,1fr)}
+.cover.book body.hero main {width:min(100vw,calc(100dvh * 386 / 518))}
+.hero footer {display:block;position:fixed;right:max(10px,env(safe-area-inset-right));bottom:0;z-index:2}
+.hero footer .tools {position:static;align-items:center}
+.hero #caption {width:auto;font-size:12px;font-variant-numeric:tabular-nums}
+.hero nav,.hero #orbit {display:none}
 
 body.comparison {background:var(--grid-gray)}
 .comparison canvas[data-view]:not([data-view="cover"]) {
@@ -161,8 +169,11 @@ body.comparison {background:var(--grid-gray)}
 .comparison #paper :is(#coverFormat,#wireframe,#clay,#definitions,#intersections,.swatches,#finishes) {display:none}
 
 .phases main {
-  width:min(100vw,calc((100dvh - 56px - env(safe-area-inset-bottom)) / 3));
-  aspect-ratio:1/3;
+  height:100%;
+  width:auto;
+  min-width:0;
+  max-width:100%;
+  aspect-ratio:2/3;
   grid-template:repeat(3,minmax(0,1fr)) / minmax(0,1fr);
   gap:0;
 }

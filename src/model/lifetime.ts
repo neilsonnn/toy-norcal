@@ -105,8 +105,8 @@ export function lifePlan(d:Design,buildSeconds=timing.buildSeconds,clearSeconds=
 }
 export type Plan=ReturnType<typeof lifePlan>
 
-// At half clearance all remaining walls hit the ground. Stop just
-// short of that threshold, with the roof down and walls buckling.
+// Catch the first wall buckle after the roof lands, before the
+// remaining uprights tip over and the spent supports are cleared.
 export function housePhases(plan:Plan){
   const {buildSeconds,livedEnd,clearAt}=plan
   const start=plan.rooms[0].start
@@ -117,7 +117,7 @@ export function housePhases(plan:Plan){
     buildSeconds+(livedEnd-buildSeconds)*.55,
     livedEnd+(clearAt-livedEnd)*.82,
     livedEnd+(clearAt-livedEnd)*.92,
-    clearAt+plan.clearSeconds*.49,
+    clearAt+plan.clearSeconds*.35,
   ]
 }
 // A single curve for repairs, wet timber and structural losses. Its slope

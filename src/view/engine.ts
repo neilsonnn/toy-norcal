@@ -1,5 +1,5 @@
 import {
-  BasicShadowMap, BufferAttribute, Color, DirectionalLight, Group, Mesh, MeshBasicMaterial, OrthographicCamera, PlaneGeometry,
+  BasicShadowMap, Color, DirectionalLight, Group, Mesh, MeshBasicMaterial, OrthographicCamera, PlaneGeometry,
   HemisphereLight, PointLight, Raycaster, Scene, ShadowNodeMaterial, Vector2, Vector3, Vector4, WebGPURenderer, type Node,
 } from 'three/webgpu'
 import {attribute,float,fog,mix,positionLocal,positionWorld,uniform,vec3} from 'three/tsl'
@@ -26,14 +26,14 @@ import {buildAt,restored,stateAt,type LifeState,type Plan} from '../model/lifeti
 import {agingMesh} from './lifetime'
 import {displaced,fallBand,supportField} from '../model/settlement'
 import { stages, type Rock } from '../model/joinery'
-import type {sharedSite} from '../model/sharedSite'
+import type {SharedSite} from '../model/sharedSite'
 import { siteField } from '../model/siteField'
 import { clamp,rad,random,type P } from '../model/math'
 import { boards, installers } from './meshes'
 import type {Handle} from '../model/direct'
 import {anchors,type Anchors} from './anchors'
 import {directEditing} from './direct'
-import {drawVolumes,type Layer} from './volumes'
+import {drawVolumes,volumePanel,type Layer,type PlanOverlay} from './volumes'
 import { framing } from './framing'
 import { sequence, sunVector, type Sample } from './sequence'
 import { secondsPerDesign } from '../model/sequence'
@@ -56,10 +56,10 @@ export type Player={
 }
 // A single controller on the grid accepts gestures from every panel.
 // Only the first canvas owns the orthographic projection and framing.
-export function gridCamera(primary:HTMLCanvasElement){
+export function gridCamera(primary:HTMLCanvasElement,frameScale=1,panel?:HTMLCanvasElement){
   const camera=new OrthographicCamera(-1,1,1,-1,.08,500)
   const controls=new OrbitControls(camera,primary.parentElement!)
-  return {primary,camera,controls,updatedAt:-1}
+  return {primary,camera,controls,frameScale,updatedAt:-1,study:panel&&volumePanel(panel,camera)}
 }
 export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(id:string)=>void=()=>{},orbit:()=>void=()=>{},stacked=false,comparison?:'cover'|'ao'|'volumes'|'normal'|'phase'|'frame',rig?:ReturnType<typeof gridCamera>) {
   const volumeView=comparison==='volumes'
@@ -68,8 +68,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   const technical=volumeView||comparison==='ao'
   const mobile=matchMedia('(pointer: coarse), (max-width: 700px)').matches
   const renderer=new WebGPURenderer({canvas,alpha:true,antialias:true,powerPreference:'high-performance'})
-  const forestTime=uniform(0),palette=makePalette()
-  const [models,materials,assets,kit]=await Promise.all([loadModels(signal),makeMaterials(float(forestTime),palette),loadSiteAssets(signal),loadKit(signal),renderer.init()])
+  const palette=makePalette()
+  const [models,materials,assets,kit]=await Promise.all([loadModels(signal),makeMaterials(palette),loadSiteAssets(signal),loadKit(signal),renderer.init()])
   if(signal.aborted){renderer.dispose();signal.throwIfAborted()}
   const backend='isWebGPUBackend' in renderer.backend?'WebGPU':'WebGL 2'
   canvas.dataset.backend=backend
@@ -95,7 +95,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   scene.fogNode=fog(paperColor.mul(paperWeight.div(fade.max(.00001))),fade)
   const primary=!rig||canvas===rig.primary
   const camera=rig?.camera??new OrthographicCamera(-1,1,1,-1,0.08,500)
-  let cover=false,wireframe=false,clay=false
+  let cover=false,textVisible=true,wireframe=false,clay=false
   let format='wide'
   let breakdown:ReturnType<typeof makeBreakdown>|undefined
   let indirect:ReturnType<typeof makeGI>|undefined,lightMode:LightingMode='ao'
@@ -132,15 +132,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   const house=new Group()
   scene.add(house)
   floor.material.visible=!volumeView
-  const grove=(p:Placement[])=>{
-    const group=landscape(p,models,materials,0)
-    // The trees in the reflection and the editor start fully grown.
-    for(const mesh of group.children)if(mesh instanceof Mesh){
-      const g=mesh.geometry
-      g.setAttribute('treeLife',new BufferAttribute(new Float32Array(g.attributes.position.count*2),2))
-    }
-    return group
-  }
+  const grove=(p:Placement[])=>landscape(p,models,materials,0)
   const ember=uniform(0)
   const stoveLight=new PointLight(0xff772d,0,3.2,1.82)
   let stovePower=1
@@ -177,8 +169,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   const installer=installers(models,kit,assets,grove,materials.elapsed,palette,terrainAt)
   let tracing:{el:HTMLCanvasElement;layer:Layer}|undefined
   let lotOrigin:Design|undefined
-  let common:ReturnType<typeof sharedSite>|undefined
-  let cabin=0
+  let common:SharedSite|undefined
+  let cabin=0,terrainTime=0,forestCabin=-1
   let field:ReturnType<typeof siteField>|undefined
   let showTrees=true
   let yard:ReturnType<typeof installer.plant>|undefined
@@ -222,7 +214,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(!adjusting&&userAction&&!userView){userView=true;orbit()}
     draw()
   })
-  const bookView=()=>format!=='wide'&&cover
+  const bookView=()=>!!rig?.study||format!=='wide'&&cover
   const resize=()=>{
     const w=Math.max(canvas.clientWidth,1),h=Math.max(canvas.clientHeight,1)
     if(renderer.getPixelRatio()!==devicePixelRatio)renderer.setPixelRatio(devicePixelRatio)
@@ -235,8 +227,11 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       const ratio=baseZoom?camera.zoom/baseZoom:1
       const fitWidth=w/framingData.width,fitHeight=h/framingData.height
       // A fixed gate keeps the portrait camera still through each handoff.
-      baseZoom=bookView()?Math.min(w/10.4,h/11.5):
+      // Give all three phases the same tighter framing, with room at the sides.
+      baseZoom=phaseView?Math.min(fitWidth*.94,Math.min(h/framingData.width*.845,fitHeight*.98)*1.35*1.14):
+        bookView()?Math.min(w/10.4,h/11.5):
         common ? Math.min(fitWidth*.845,fitHeight*.98)*1.35 : Math.min(fitWidth,fitHeight)*.929
+      if(rig)baseZoom*=rig.frameScale
       controls.minZoom=baseZoom*0.22
       controls.maxZoom=baseZoom*9
       camera.zoom=baseZoom*ratio
@@ -254,16 +249,36 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     userView=false
     // Keep the same centre and zoom when orbit is switched on mid-film.
     const box=framing(b,green&&!bookView()&&!comparison?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,!!common||orbitRate!==0)
+    // Frame the typical roof and floor together, keeping one pivot for all
+    // covers. The tallest outliers in the shared bounds pull the aim too high.
+    if(format==='hero')box.target.set(0,2.1,0)
     framingData=box
     controls.enableDamping=false
     controls.update()
     controls.target.copy(box.target)
     camera.position.copy(box.from).multiplyScalar(127).add(box.target)
+    if(rig?.study){
+      // Leave room above the tallest pine without drifting between cuts.
+      camera.position.y+=.7
+      controls.target.y+=.7
+    }
     baseZoom=0
     resize()
     controls.update()
     controls.enableDamping=true
     adjusting=false
+  }
+  function recenter(){
+    if(!primary||!framingData)return
+    // Flush any outstanding pan, then translate the eye and pivot together.
+    const damping=controls.enableDamping
+    controls.enableDamping=false
+    controls.update()
+    camera.position.sub(controls.target).add(framingData.target)
+    controls.target.copy(framingData.target)
+    controls.update()
+    controls.enableDamping=damping
+    draw()
   }
   function fitCurrent(){fit(controls.getAzimuthalAngle()/rad,(Math.PI/2-controls.getPolarAngle())/rad)}
   function lighting(){
@@ -293,13 +308,15 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     for(const m of [solid,panes])if(m){m.removeFromParent();m.geometry.dispose()}
 
   }
-  function rebuild(next:Design,reset=false,fixedSite:boolean|'slope'=false,reference?:Design,timelapse?:Plan,site?:ReturnType<typeof sharedSite>,model?:Building):Stats {
-    if(site||common)reset=site!==common
+  function rebuild(next:Design,reset=false,fixedSite:boolean|'slope'=false,reference?:Design,timelapse?:Plan,site?:SharedSite,model?:Building):Stats {
+    // Swapping a grove on the same clearing must preserve the camera crop.
+    if(site||common)reset=site?.bounds!==common?.bounds
+    if(site?.fixedTrees!==common?.fixedTrees)field=undefined
     common=site
     // A pinch changes framing around the clearing, keeping its centre fixed.
-    controls.enablePan=controls.zoomToCursor=!site
+    controls.enablePan=controls.zoomToCursor=!site||format==='hero'
     cabin=site&&!reset?cabin+1:0
-    forestTime.value=cabin
+    terrainTime=cabin
     if(site)reference=site.reference
     if(!lotOrigin||(reference&&lotOrigin!==reference)||(!reference&&reset)){
       lotOrigin=reference??next
@@ -317,6 +334,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     const sharedFilm=!!(site&&timelapse?.clearSeconds)
     const result=model??(timelapse?generate(restored(next),true,sharedFilm):generate(next))
     age=undefined
+    planOverlay=false
     activePlan=timelapse
     lastLife=undefined
     if(!sharedFilm){
@@ -393,21 +411,19 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       let padsDirty=true
       const fire=technical?undefined:b.interior?.hearth
       const stoveRoom=fire?ids.get(fire.id)!:-1
-      let cleared=-1,regrown=-1,removed=-1,forestBeat=-1
+      let cleared=-1,regrown=-1,removed=-1
       ornaments.group.visible=!frameOnly
       age=frame=>{
         lastLife=frame
         const clearing=site?1:frame.clearing
-        const beat=Math.floor(forestTime.value*4)
-        if(cleared!==clearing||regrown!==frame.regrowth||removed!==frame.removal||forestBeat!==beat){
-          forestBeat=beat
+        if(cleared!==clearing||regrown!==frame.regrowth||removed!==frame.removal){
           cleared=clearing
           regrown=frame.regrowth
           removed=frame.removal
           plant(fixedSite,cleared,regrown,removed)
         }
         if(poseFor){
-          const {dx,dz,height}=terrain(forestTime.value,terrainSettings)
+          const {dx,dz,height}=terrain(terrainTime,terrainSettings)
           const pose=poseFor(dx,dz,height)
           house.position.set(pose.shiftX,pose.lift,pose.shiftZ)
           house.quaternion.copy(pose.rotation)
@@ -478,24 +494,26 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(volumeView)return
     const planting=common?.reference??design
     const {trees,stones,ferns,species}=planting.lot
-    const family=JSON.stringify([planting.seed,trees,ferns,species,mode==='slope',regrowth!==undefined])
+    const family=JSON.stringify([planting.seed,trees,ferns,species,mode==='slope',regrowth!==undefined,!!common?.fixedTrees])
     // Direct drags and the five-example study keep the current stock, but
     // still query the new footprints on each preview frame.
     const fresh=!field||mode!==true&&family!==plantKey
     if(fresh){
-      field=siteField(lotOrigin!,planting,mode==='slope',regrowth!==undefined)
+      field=siteField(lotOrigin!,planting,mode==='slope',regrowth!==undefined,common?.fixedTrees)
       plantKey=family
     }
-    const {garden,treeMask,plantMask,changed}=field!.sample(b.layout,stones,common?1:clearing,regrowth,removal)
+    const {garden,treeMask,plantMask,changed}=field!.sample(b,stones,common?1:clearing,regrowth,removal)
     const forest=field!.forest
-    const turnover=forest?.advance(Math.floor(forestTime.value*4)/4,treeMask)
+    // One full-size grove per cabin, including the final clearance frame.
+    const turnover=forest&&(fresh||forestCabin!==cabin)&&forest.advance(cabin,treeMask)
+    forestCabin=cabin
     const visible=forest?.visible??treeMask
     if(!yard||fresh){
       yard?.dispose()
       const timber=field!.timber
       const scraps=timber&&boards(timber,looseMaterial)
       if(scraps&&timber)setFinish(scraps.geometry,timber)
-      yard=installer.plant(garden,visible,plantMask,forest?.life,scraps)
+      yard=installer.plant(garden,visible,plantMask,scraps)
       yard.trees.visible=showTrees
       yard.group.visible=green
       scene.add(yard.group)
@@ -602,9 +620,10 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   let inspection:{pick:(h?:Handle)=>void;place:(pins:Anchors)=>void;selected?:Handle}|undefined
   let lastInspection:typeof inspection,projected:Building|undefined
   const lastView=camera.matrixWorld.clone(),lastProjection=camera.projectionMatrix.clone()
-  let showDefinitions=false,showSeams=false,definitions:HTMLCanvasElement|undefined
+  let planOverlay:PlanOverlay=false,showDefinitions=false,showSeams=false,definitions:HTMLCanvasElement|undefined
   function drawDefinitions(){
-    if((!showDefinitions&&!showSeams)||!b||motion){
+    const rooms=showDefinitions||planOverlay
+    if((!rooms&&!showSeams)||!b||motion){
       if(definitions)definitions.hidden=true
       return
     }
@@ -624,7 +643,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     css.top=canvas.offsetTop+'px'
     css.width=canvas.clientWidth+'px'
     css.height=canvas.clientHeight+'px'
-    drawVolumes(definitions,camera,b,showDefinitions?'Rooms':'Off',house.matrixWorld,lastLife,activePlan?.seed,showSeams,volumeView)
+    drawVolumes(definitions,camera,b,rooms?'Rooms':'Off',house.matrixWorld,lastLife,activePlan?.seed,showSeams,volumeView||planOverlay===true,planOverlay)
   }
   let inkVisible=false
   function tintFill(){
@@ -643,7 +662,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   }
   function drawScene(){
     if(clay||cover||lightMode!=='off'){
-      indirect??=makeGI(renderer,scene,camera,mobile||phaseView,paperColor,fade,paperWeight,comparison==='ao')
+      indirect??=makeGI(renderer,scene,camera,mobile||phaseView,paperColor,fade,paperWeight,comparison==='ao',!!title)
       indirect.render(clay?'ao':lightMode,cover,clay)
     }else renderer.render(scene,camera)
   }
@@ -660,11 +679,12 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(volumeView){
       breakdown??=makeBreakdown(undefined,true)
       breakdown.render(scene,renderer.getPixelRatio(),()=>renderer.render(scene,camera))
-    }else if(clay||wireframe){
+    }else if(clay||wireframe||planOverlay===true){
       breakdown??=makeBreakdown(comparison==='ao'?paperColor:undefined)
-      breakdown.render(scene,renderer.getPixelRatio(),drawScene,wireframe,clay)
+      breakdown.render(scene,renderer.getPixelRatio()*(planOverlay?1.5:1),drawScene,wireframe||planOverlay===true,clay)
     }else drawScene()
     drawDefinitions()
+    if(primary&&b)rig?.study?.(b,house.matrixWorld)
     if(tracing&&!motion&&b){
       const overlay=tracing.layer!=='Off'||direct.highlighted()
       if(overlay||inkVisible)drawVolumes(tracing.el,camera,b,tracing.layer)
@@ -734,7 +754,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       inspection?.pick({id,kind:'floor',index:-1})
     }
   },{signal})
-  if(primary)(rig?.primary.parentElement??canvas).addEventListener('dblclick',()=>fit(),{signal})
+  if(primary)(rig?.primary.parentElement??canvas).addEventListener('dblclick',()=>format==='hero'?recenter():fit(),{signal})
   signal.addEventListener('abort',()=>{
     suspend(true)
     observer.disconnect()
@@ -758,15 +778,16 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   resize()
   raf=requestAnimationFrame(frame)
   return {
-    rebuild,fit,suspend,backend,emphasize,reveal,animate,edit:direct.edit,
+    rebuild,fit,recenter,suspend,backend,emphasize,reveal,animate,edit:direct.edit,
     inspect(next?:typeof inspection){
       inspection=next
       direct.inspect(next?.pick,next?.selected)
     },
-    seekAge(plan:Plan,time:number){
+    seekAge(plan:Plan,time:number,overlay:PlanOverlay=false){
       if(!age||motion||plan!==activePlan)return false
-      // Keep the site identical across the six architectural studies.
-      forestTime.value=cabin+(phaseView?0:time/plan.duration)
+      planOverlay=overlay
+      // Only the terrain follows fractional time within a cabin.
+      terrainTime=cabin+(phaseView?0:time/plan.duration)
       const state=stateAt(plan,time)
       if(phaseView)state.regrowth=0
       age(state)
@@ -801,7 +822,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       ramp.value.set(settings.bottomY,1/Math.max(.001,settings.topY-settings.bottomY),
         settings.fade?settings.bottomOpacity/100:0,settings.fade?settings.topOpacity/100:0)
       background.set(settings.background)
-      if(title)title.mesh.visible=cover
+      if(title)title.mesh.visible=cover&&textVisible
       if(wasBook!==bookView()&&b)fit()
       sun.intensity=2*Math.PI*settings.sun/100
       windowLight.intensity=Math.PI*settings.fill/100
@@ -821,11 +842,22 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       draw()
     },
     lightingMode(v:LightingMode){lightMode=v;draw()},
+    lettering(visible:boolean){
+      textVisible=visible
+      if(!title)return
+      title.mesh.visible=cover&&textVisible
+      draw()
+    },
     coverFormat(next:string){
       const wasBook=bookView()
       format=next
       if(wasBook!==bookView()&&b)fit()
       else resize()
+    },
+    foliageExposure(value:number){
+      palette.foliageExposure.value=value
+      lastProbe=-Infinity
+      draw()
     },
     trees(visible:boolean){
       showTrees=visible
@@ -846,7 +878,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       if(!b&&!motion)throw Error('Wait for the first frame.')
       clearTint?.()
       if(time!==undefined)materials.elapsed.value=time
-      if(title)title.mesh.visible=cover&&!transparent
+      if(title)title.mesh.visible=cover&&textVisible&&!transparent
       if(transparent){scene.background=null;renderer.setClearColor(0x000000,0)}
       render(performance.now(),true)
       render(performance.now())
@@ -854,7 +886,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       output.width=canvas.width;output.height=canvas.height
       output.getContext('2d')!.drawImage(canvas,0,0)
       scene.background=clearPanel?null:background
-      if(title)title.mesh.visible=cover
+      if(title)title.mesh.visible=cover&&textVisible
       draw()
       return output
     },

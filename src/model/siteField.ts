@@ -1,5 +1,8 @@
+import type {Placement} from '../autoroad/layout'
+import {Triangle,Vector3} from 'three'
+import type {Building} from './generate'
 import {forestCycle} from './forestCycle'
-import {walks} from './access'
+import {stepPitch,walks} from './access'
 import {blocks,chips,clearing,canopy} from './clearing'
 import {resolve,type Layout} from './layout'
 import {Carpenter,output,wood,shadowWood,type Rock} from './joinery'
@@ -37,6 +40,39 @@ export function occupancy(layout:Layout){
     return paths.every(p=>dist2(x,z,p)>buffer*buffer)
   }
   return {distance,accessible}
+}
+
+const trunkRadius=.22
+
+// The floor plan misses projecting porches, hand-built landings and eaves.
+// Test a trunk against the actual stock in plan, preserving gaps between
+// boards and wings. The same unmoving stock serves every age of the house.
+function blockedRoots(solid:Building['solid'],roots:{x:number,z:number}[],ground?:Layout['ground']){
+  const p=solid.position,tri=new Triangle(),root=new Vector3(),near=new Vector3()
+  return roots.map(({x,z})=>{
+    // Adaptive runs are drawn as instances outside the solid triangle batch.
+    // Keep the full stair footprint clear even while only the posts are up.
+    if(ground)for(const {landing:[a,h,b],out:[u,,v],kind,style} of solid.flights){
+      const {run,drop}=stepPitch(kind,style)
+      const slope=ground(u,v)-ground(0,0)
+      const reach=clamp((h-ground(a,b))/Math.max(.01,drop/run+slope),0,72*run)
+      const t=clamp((x-a)*u+(z-b)*v,0,reach)
+      const width=kind==='ladder'?.46:style==='wide'?.79:style==='suspended'?.49:.67
+      if(Math.hypot(x-a-t*u,z-b-t*v)<width+trunkRadius)return true
+    }
+    root.set(x,0,z)
+    for(let j=0;j<p.length;j+=9){
+      const ax=p[j],bx=p[j+3],cx=p[j+6]
+      if(x<Math.min(ax,bx,cx)-trunkRadius||x>Math.max(ax,bx,cx)+trunkRadius)continue
+      const az=p[j+2],bz=p[j+5],cz=p[j+8]
+      if(z<Math.min(az,bz,cz)-trunkRadius||z>Math.max(az,bz,cz)+trunkRadius)continue
+      tri.a.set(ax,0,az)
+      tri.b.set(bx,0,bz)
+      tri.c.set(cx,0,cz)
+      if(tri.closestPointToPoint(root,near).distanceToSquared(root)<=trunkRadius**2)return true
+    }
+    return false
+  })
 }
 
 const cell=1.68
@@ -149,7 +185,7 @@ function remnants(layout:Layout,seed:number){
   return {timber:out.solid.finish(),stones}
 }
 
-export function siteField(reference:Design,design:Design,smallTrees:boolean,allowRegrowth=false){
+export function siteField(reference:Design,design:Design,smallTrees:boolean,allowRegrowth=false,fixedTrees?:readonly Placement[]){
   const {trees,species,ferns}=design.lot
   // Keep the original site's silhouette and seed. The current door, roof,
   // grade or room bounds must never be able to displace a planted root.
@@ -190,6 +226,9 @@ export function siteField(reference:Design,design:Design,smallTrees:boolean,allo
   const cuts=planted.map(()=>forest())
   const firstPlant=baseline.plants.length
   const growth=allowRegrowth?overgrowth(design,original,baseline):undefined
+  // Keep the seeded ground cover, but replace the pool of rotating tree slots
+  // with a single row's permanent planting plan.
+  if(fixedTrees)planted.splice(0,planted.length,...fixedTrees.map(t=>({...t})))
   if(smallTrees)for(const t of planted)t.scale*=.62
   const cache=new Map<string,ReturnType<typeof patch>>()
   let treeMask:boolean[]=[],plantMask:boolean[]=[]
@@ -197,8 +236,15 @@ export function siteField(reference:Design,design:Design,smallTrees:boolean,allo
   let gradeX=NaN,gradeZ=NaN
   let garden=baseline,stoneDensity=NaN
   let clearingSite=false
-  const cycle=allowRegrowth?forestCycle(planted,design.seed):undefined
-  function sample(layout:Layout,density:number,clearingProgress=1,regrowth=0,removal=0){
+  const cycle=allowRegrowth&&!fixedTrees?forestCycle(planted,design.seed):undefined
+  let stock:Building['solid']|undefined,blocked:boolean[]=[]
+  function sample(house:Layout|Building,density:number,clearingProgress=1,regrowth=0,removal=0){
+    const layout='layout' in house?house.layout:house
+    const solid='solid' in house?house.solid:undefined
+    if(solid!==stock){
+      stock=solid
+      blocked=solid?blockedRoots(solid,planted,fixedTrees?layout.ground:undefined):[]
+    }
     const {distance,accessible}=occupancy(layout)
     const [dx,,dz]=layout.gradient,H=layout.ground
     const sloped=gradeX!==dx||gradeZ!==dz
@@ -217,8 +263,10 @@ export function siteField(reference:Design,design:Design,smallTrees:boolean,allo
       // Each playback lot keeps its own root history. Once a building
       // takes that spot, neither clearance nor a smaller cabin brings it back.
       // Interactive edits below still hide and reveal trees reversibly.
-      const show=growth ? treeMask[i]!==false&&d>.22 :
-        standing(d===0,cuts[i])||d>(name.startsWith('Pine')?.63:.86)+pad&&accessible(x,z,1.13+pad)
+      const claimed=d===0||blocked[i]===true
+      const show=fixedTrees ? !claimed&&d>trunkRadius :
+        growth ? treeMask[i]!==false&&!claimed&&d>trunkRadius :
+        standing(claimed,cuts[i])||!claimed&&d>(name.startsWith('Pine')?.63:.86)+pad&&accessible(x,z,1.13+pad)
       if(show!==treeMask[i])changed=true
       return show
     })

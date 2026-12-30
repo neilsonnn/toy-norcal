@@ -1,5 +1,5 @@
-import {CanvasTexture,Color,Mesh,MeshBasicNodeMaterial,PlaneGeometry,Vector2,type Node} from 'three/webgpu'
-import {mix,positionGeometry,texture,uniform,vec4} from 'three/tsl'
+import {CanvasTexture,Mesh,MeshBasicNodeMaterial,PlaneGeometry,Vector2,type Node} from 'three/webgpu'
+import {mrt,positionGeometry,texture,uniform,vec4} from 'three/tsl'
 
 // A screen-space strip under the shadow catcher. The type stays fixed when
 // the camera turns and never enters the reflection probe or the depth buffer.
@@ -9,11 +9,12 @@ export function masthead(paper:Node){
   sheet.height=2048
   const ctx=sheet.getContext('2d')!
   const mask=new CanvasTexture(sheet)
-  // Push the type into the warm accent of Cover's print pass.
-  const ink=new Color(0xf0aa62).multiplyScalar(1.8)
   const size=uniform(new Vector2())
   const material=new MeshBasicNodeMaterial({fog:false,depthTest:false,depthWrite:false})
-  material.colorNode=mix(paper,uniform(ink),texture(mask).a)
+  // The paper receives the shadow continuously across the glyphs. Carry
+  // only their coverage to the print pass so the type can't act like a flame.
+  material.colorNode=paper
+  material.mrtNode=mrt({lettering:vec4(texture(mask).a,0,0,1)})
   const p=positionGeometry
   material.vertexNode=vec4(p.x.mul(size.x),p.y.mul(size.y),1,1)
   const mesh=new Mesh(new PlaneGeometry(2,2),material)
@@ -45,7 +46,7 @@ export function masthead(paper:Node){
     if(previous!==format){
       ctx.clearRect(0,0,sheet.width,sheet.height)
       ctx.save()
-      if(book)drawBook(ctx,format==='square')
+      if(book)drawBook(ctx,format==='square',format==='hero')
       else drawWide()
       ctx.restore()
       mask.needsUpdate=true
@@ -59,7 +60,7 @@ export function masthead(paper:Node){
     dispose(){mesh.geometry.dispose();material.dispose();mask.dispose()}}
 }
 
-function drawBook(ctx:CanvasRenderingContext2D,square:boolean){
+function drawBook(ctx:CanvasRenderingContext2D,square:boolean,hero=false){
   const sheet=ctx.canvas
   const height=square?386:518
   ctx.scale(sheet.width/386,sheet.height/height)
@@ -71,7 +72,8 @@ function drawBook(ctx:CanvasRenderingContext2D,square:boolean){
     ctx.fillText(text,0,0)
     ctx.restore()
   }
-  line('Handmade Utopia',91,square?152:204,18,168)
+  if(hero)line('Handmade Utopia',101,67,27,252)
+  else line('Handmade Utopia',91,square?152:204,18,168)
   line('Back-to-the-Land Architecture',33,height-33,12,211)
   line('in Northern California',33,height-19,12,151)
   ctx.translate(46,24)

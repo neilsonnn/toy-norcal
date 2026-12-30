@@ -69,6 +69,7 @@ function rainPorch(c:Carpenter){
   // The short runs of planking land on a dropped rim and three spliced posts.
   const a:P=[.864,-.037,radius],b:P=[.864,-.037,radius+1.04]
   const d:P=[1.64,-.113,1.215],e:P=[2.327,-.184,2.19]
+  c.space.landing(c.frame,[a,d,e,b],.12)
   c.stage='Floors'
   c.out.solid.mark('decking',()=>{
     for(let i=0;i<7;i++){
@@ -81,7 +82,11 @@ function rainPorch(c:Carpenter){
   })
   c.stage='Footings'
   c.out.solid.mark('piles',()=>{
-    for(const p of [d,e])c.beam(c.drop(p,-.05),lift(p,-.078),.14,.14,wood)
+    for(const p of [d,e]){
+      const foot=c.drop(p,-.05),head=lift(p,-.078)
+      c.space.support(c.frame,foot,head,.14)
+      c.beam(foot,head,.14,.14,wood)
+    }
   })
   c.stage='Details'
   c.out.solid.mark('rails',()=>{

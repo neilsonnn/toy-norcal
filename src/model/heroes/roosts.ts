@@ -101,6 +101,7 @@ function forks(c:Carpenter){
     const head=lift(tips[i],-.048)
     const foot=c.drop(add(scale(path[i],i===2 ? .536 : .72+c.hand(.196)),[c.hand(.215),0,c.hand(.248)]),-.12)
     const crooked=add(mix(foot,knee,.55),[c.hand(.172),0,c.hand(.14)])
+    c.space.support(c.frame,foot,knee,.25)
     c.out.solid.mark('piles',()=>{
       c.tube(foot,crooked,.136,c.tint(wood),7,.12)
       c.tube(crooked,knee,.122,c.tint(wood),7,.101)

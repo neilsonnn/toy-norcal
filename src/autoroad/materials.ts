@@ -30,50 +30,19 @@ export function windPhase(p: Value, time: Value) {
   return p.x.mul(0.52).add(p.z.mul(0.21)).add(time.mul(2.3))
 }
 
-// An early leader lengthens first. Side branches spread at different rates
-// and lose their upward sweep as the crown fills out. The root stays fixed.
-function youngTree(offset: Value, base: Value, weights: Value, growth: Value) {
-  const seed = base.x.mul(1.71).add(base.z.mul(2.33)).fract()
-  const young = growth.oneMinus().mul(seed.mul(0.36).add(0.78))
-  const tip = offset.y.mul(base.w).smoothstep(0, 13)
-  const leader = young.mul(tip.mul(0.22).add(0.11)).mul(growth.mul(0.38).oneMinus())
-  const limb = weights.x.add(seed).fract()
-  const reach = offset.xz.length().mul(base.w).smoothstep(0.24, 3.1)
-  const folded = reach.mul(young).mul(limb.mul(0.2).add(0.36)).mul(growth.mul(0.42).add(1))
-  // The shoot emerges at ground level. Vertical growth leads the side
-  // branches, whose spread and wind load fill in as the trunk gets taller.
-  const shoot = growth.mul(growth.oneMinus().mul(0.78).add(1))
-  // Keep a full crown on the early steps, including on a short sapling.
-  const spread = folded.mul(0.45).add(young.mul(0.05)).oneMinus().mul(growth.sqrt())
-  const y = offset.y.mul(leader.oneMinus()).add(offset.xz.length().mul(folded).mul(0.21)).mul(shoot)
-  return { point: vec3(offset.x.mul(spread), y, offset.z.mul(spread)), wind: leader.oneMinus().mul(shoot) }
-}
-
-// X, Z and W are constant across each leaf card in the tree pack. Reveal
-// whole sprays in both the canopy and its shadow, keeping all wood intact.
-function leafFill(growth: Value) {
-  const w = attribute('_wind', 'vec4')
-  const base = attribute('treeBase', 'vec4')
-  const bud = w.x.mul(13.17).add(w.z.mul(6.57)).add(w.w.mul(27.31)).add(base.x).sub(base.z).fract()
-  const fullness = growth.mul(0.54).add(0.46)
-  return varying(w.y.greaterThan(0).select(fullness.step(bud), float(1)))
-}
-
 // Ambient wind, gusts, leaf turbulence and trunk bending from the two
 // Grasslands tree shaders. Positions have already been baked into world space.
-function treeMotion(time: Value, noise: Texture, breeze: Value, growth?: Value) {
+function treeMotion(time: Value, noise: Texture, breeze: Value) {
   return Fn(() => {
     const p = positionLocal
     const base = attribute('treeBase', 'vec4')
     const pivot = base.xyz
     const weights = attribute('_wind', 'vec4')
-    const local = p.sub(pivot)
-    const sapling = growth && youngTree(local, base, weights, growth)
-    const offset = sapling ? sapling.point : local
+    const offset = p.sub(pivot)
     const phase = weights.x
     const flutter = weights.y
     const variation = pivot.x.mul(pivot.z.negate()).mul(10).fract().mul(0.3).oneMinus()
-    const height = weights.w.mul(variation).mul(sapling ? sapling.wind : 1)
+    const height = weights.w.mul(variation)
     const trunk = weights.z.mul(2).add(offset.y.mul(base.w).saturate().mul(0.3)).saturate()
     // Stronger westward wind for the outdoor dioramas.
     const speed = 0.5, strength = 0.10, turbulence = 0.10
@@ -157,7 +126,7 @@ function burningTree(gray: Value, alpha: Value, noise: Texture, clock: Value) {
   return { albedo, opacity, emission }
 }
 
-export async function makeMaterials(forestTime?: Value, palette?: Palette) {
+export async function makeMaterials(palette?: Palette) {
   const loader = new TextureLoader()
   const maps = await Promise.all([leavesURL, needlesURL, leavesNormalURL, needlesNormalURL, gustURL]
     .map(url => loader.loadAsync(url)))
@@ -166,12 +135,6 @@ export async function makeMaterials(forestTime?: Value, palette?: Palette) {
   for (const map of [leaves, needles, gust]) map.colorSpace = SRGBColorSpace
 
   const elapsed = uniform(0), breeze = uniform(1), treeFillLight = uniform(0.15)
-  // The site trees keep their leaves after five growth steps. A zero span
-  // keeps the reflected forest fully grown. Wind runs on its own clock.
-  const life = attribute('treeLife', 'vec2')
-  const age = forestTime?.sub(life.x).div(life.y.max(0.01)).saturate()
-  const growth = age?.div(0.64).saturate().mul(5).floor().mul(0.16).add(0.2)
-  const maturity = growth && life.y.greaterThan(0).select(growth, float(1))
   function tree(atlas: Texture, normalMap: Texture, canopy?: Canopy) {
     const material = new MeshStandardNodeMaterial({ fog: false, roughness: 0.83, side: DoubleSide, normalMap, alphaTest: 0.5 })
     material.normalScale.setScalar(0.55)
@@ -181,7 +144,7 @@ export async function makeMaterials(forestTime?: Value, palette?: Palette) {
     const gray = texel.rgb.dot(vec3(0.2126, 0.7152, 0.0722))
     const { albedo, opacity, emission } = canopy
       ? burningTree(gray, texel.a, canopy.noise, float(elapsed))
-      : { albedo: gray, opacity: maturity ? texel.a.mul(leafFill(maturity)) : texel.a, emission: vec3(0) }
+      : { albedo: gray, opacity: texel.a, emission: vec3(0) }
     const leaf = attribute('_wind', 'vec4').y.greaterThan(0)
     const tone = palette && !canopy ? leaf.select(palette.foliage, palette.redwood) : vec3(1)
     const diffuse = vec3(albedo).mul(tone)
@@ -191,7 +154,7 @@ export async function makeMaterials(forestTime?: Value, palette?: Palette) {
     material.castShadowNode = vec4(0, 0, 0, opacity)
     material.positionNode = canopy
       ? canopy.pose(positionLocal, attribute('treeBase', 'vec4'), attribute('joints', 'vec4'))
-      : treeMotion(float(elapsed), gust, float(breeze).mul(windStrength), maturity)
+      : treeMotion(float(elapsed), gust, float(breeze).mul(windStrength))
     material.emissiveNode = canopy ? emission : diffuse.mul(treeFillLight).mul(leaf.select(1, 0.5))
     return material
   }

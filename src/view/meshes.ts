@@ -12,7 +12,6 @@ import type { Placement } from '../autoroad/layout'
 import { stageIndex } from '../model/assembly'
 import type { Batch, Rock, Prop } from '../model/joinery'
 import {stumps} from './stumps'
-import type { TreeLife } from '../model/forestCycle'
 import type { clearing } from '../model/clearing'
 
 export function boards(batch:Batch,material:Material,glass=false) {
@@ -120,7 +119,7 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
   /** A single seeded clearing has a fixed sequence of plants and source
    * trees. Refit their positions to the new grade without generating shaders.
    * Always use the original positions to avoid accumulating rounding error. */
-  function plant(initial:Clearing,visible?:boolean[],coverVisible?:boolean[],life?:TreeLife[],scraps?:Mesh,cut?:readonly boolean[]) {
+  function plant(initial:Clearing,visible?:boolean[],coverVisible?:boolean[],scraps?:Mesh,cut?:readonly boolean[]) {
     const rocks=objects()
     let stones=initial.stones
     rocks.update(stones)
@@ -159,23 +158,15 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
         const start=vertex,first=offset
         vertex+=model.getAttribute('position').count
         offset+=model.index!.count
-        return [{j,t:{...t},last:{...t},start,end:vertex,first,limit:offset,shown:true,birth:-Infinity}]
+        return [{j,t:{...t},last:{...t},start,end:vertex,first,limit:offset,shown:true}]
       })
       g.setDrawRange(0,index.count)
-      const cycle=g.getAttribute('treeLife')
       return (yard:Clearing,visible?:boolean[])=>{
         let moved=false,changed=false
         for(const span of spans){
           const {t,j,last,start,end}=span
           const show=visible?.[j]??true
           if(show!==span.shown){span.shown=show;changed=true}
-          // Only newborn trees need new shader data. Keep the same two
-          // species batches and index buffers through every generation.
-          if(show&&life&&span.birth!==life[j].birth){
-            span.birth=life[j].birth
-            for(let v=start;v<end;v++)cycle.setXY(v,span.birth,life[j].span)
-            cycle.needsUpdate=true
-          }
           const next=yard.trees[j]
           if(last.x===next.x&&(last.y??0)===(next.y??0)&&last.z===next.z&&last.scale===next.scale)continue
           moved=true
