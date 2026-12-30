@@ -45,7 +45,7 @@ const phaseColumn=[
   {index:2,name:'Lived in'},
   {index:5,name:'Buckling walls'},
 ]
-if(!query.has('paper')&&!query.has('dark'))query.set('paper',column?'dark':phases||study?'gray':'cover')
+if(!query.has('paper')&&!query.has('dark'))query.set('paper',column||study?'dark':phases?'gray':'cover')
 const film=query.get('layout')==='film'
 const grid=layout==='grid'&&!phases
 const stills=study||hero
@@ -279,7 +279,7 @@ const updateTheme=paperControls(query,signal,(settings,print,wire,clay,definitio
       case 'cover':return engine.backdrop(settings,true)
       case 'ao':{
         const background=study?settings.background:getComputedStyle(document.body).backgroundColor
-        return engine.backdrop({...settings,background,fill:69,shadows:62,fade:false,stove:false},false,true,true)
+        return engine.backdrop({...settings,background,fill:study?settings.fill:69,shadows:62,fade:false,stove:false},false,true,true)
       }
       case 'volumes':return engine.backdrop({...settings,background:papers.gray.background,fade:false,stove:false},false,false,true,true)
       case 'normal':return study?engine.backdrop(settings,print,wire,clay,definitions,seams):engine.backdrop({...settings,...papers.gray})

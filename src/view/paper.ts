@@ -43,13 +43,15 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
   const requested=query.get('paper')
   let selected:keyof typeof papers=requested==='cover'||requested==='white'||requested==='dark'||requested==='gray'?requested:query.get('dark')==='1'?'dark':'gray'
   const options=panel.querySelectorAll<HTMLButtonElement>('button[data-paper]')
-  // Three views starts with the film's lighting and grade, then takes live edits.
-  const current:Paper=selected==='cover'||query.get('layout')==='study'?{...papers.cover,...papers[selected]}:{
+  // The study needs more fill on Charcoal, including when reselecting the swatch.
+  const study=query.get('layout')==='study'
+  const presets=study?{...papers,dark:{...papers.dark,fill:75}}:papers
+  const current:Paper=selected==='cover'||study?{...papers.cover,...presets[selected]}:{
     simulationSpeed:1.5,shadows:80,fade:true,
     bottomY:-1,bottomOpacity:100,topY:2.8,topOpacity:0,
     terrain:true,speed:0,intensity:0,
     stove:true,stoveStrength:100,stoveRadius:3.2,
-    ...papers[selected],
+    ...presets[selected],
   }
   function update(){
     for(const {key,button,controls} of effects){
@@ -89,12 +91,12 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
   wireframe.addEventListener('click',()=>{wire=!wire;update()},{signal})
   for(const button of options){
     const key=button.dataset.paper as keyof typeof papers
-    button.style.setProperty('--swatch',papers[key].background)
+    button.style.setProperty('--swatch',presets[key].background)
     button.addEventListener('click',()=>{
       clay=false
       if(key==='cover')onCover()
       selected=key
-      Object.assign(current,papers[key])
+      Object.assign(current,presets[key])
       update()
     },{signal})
   }
