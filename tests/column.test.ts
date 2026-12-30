@@ -37,22 +37,26 @@ describe('three simultaneous lives',()=>{
       expect(stateAt(plan,columnFrame(plan,59/60,'sparse').time).removal).toBeGreaterThanOrEqual(.75)
     }
   })
-  it('shows all 24 lives without overlays and halves only the final second',()=>{
+  it('holds the fallen roof and walls for two extra frames in all 24 cabins',()=>{
     const cabins=docs.slice(0,cleanCabins)
     expect(new Set(cabins).size).toBe(24)
     const n=60*columnSeconds.clean
-    expect(n).toBe(90)
+    expect(n).toBe(92)
     for(const cabin of cabins){
       const plan=lifePlan(placements.get(cabin)!,.8,.4,'mixed')
       const frames=Array.from({length:n},(_,i)=>columnFrame(plan,i/60,'clean'))
       expect(frames.some(f=>f.overlay)).toBe(false)
-      // The first 60 frames retain the original timing. Then take
-      // every other source frame through the last support stubs.
+      const at=(i:number)=>stateAt(plan,frames[i].time)
+      const impact=frames.findIndex((_,i)=>at(i).removal===.5)
+      expect(impact).toBeGreaterThan(60)
+      expect([0,1,2,3].map(i=>at(impact+i).removal)).toEqual([.5,.5,.5,.625])
+      // Apart from the inserted beat, retain every original sample, including cleanup.
       frames.forEach((frame,i)=>{
-        const source=i<60?i:60+2*(i-60)
+        if(i===impact||i===impact+1)return
+        const original=i<impact?i:i-2
+        const source=original<60?original:60+2*(original-60)
         expect(frame.time).toBeCloseTo(columnFrame(plan,source/120).time,9)
       })
-      const at=(i:number)=>stateAt(plan,frames[i].time)
       expect(at(0).rooms[0].built).toBeGreaterThanOrEqual(buildAt.Footings)
       expect(at(11).rooms[0].built).toBeGreaterThan(at(0).rooms[0].built)
       expect(at(60).rooms.every(r=>r.built===1)).toBe(true)

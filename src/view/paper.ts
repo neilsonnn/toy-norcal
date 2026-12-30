@@ -12,8 +12,8 @@ export const papers={
   gray:{background:'#575757',sun:100,fill:22},
   cover:{...cover.paper,sun:100,shadows:80,simulationSpeed:1.5},
   dark:{
-    background:'#1b1b1b',sun:24,fill:25,shadows:82,
-    fade:true,bottomY:-1,bottomOpacity:90,topY:18,topOpacity:0,
+    background:'#1b1b1b',sun:64,fill:0,shadows:69,
+    fade:true,bottomY:-1,bottomOpacity:94,topY:18,topOpacity:0,
   },
 } satisfies Record<string,Palette & Partial<Paper>>
 
