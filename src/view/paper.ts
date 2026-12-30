@@ -47,11 +47,14 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,monochrom
   const options=panel.querySelectorAll<HTMLButtonElement>('button[data-paper]')
   // Study inherits its playback settings from Cover, even on Charcoal.
   const study=query.get('layout')==='study'
-  const presets=study?{...papers,cover:{...papers.cover,simulationSpeed:1.25}}:papers
+  const batches=query.get('layout')==='batches'
+  const simulationSpeed=batches?1.875:study?1.25:1.5
+  const presets={...papers,cover:{...papers.cover,simulationSpeed}}
+  if(batches)panel.querySelector<HTMLInputElement>('input[name="simulationSpeed"]')!.step='0.025'
   const mode=()=>monochrome()?'bw':'color'
   const fill={...charcoalFill}
   const current:Paper=selected==='cover'||study?{...presets.cover,...presets[selected]}:{
-    simulationSpeed:1.5,shadows:80,fade:true,
+    simulationSpeed,shadows:80,fade:true,
     bottomY:-1,bottomOpacity:100,topY:2.8,topOpacity:0,
     terrain:true,speed:0,intensity:0,
     stove:true,stoveStrength:100,stoveRadius:3.2,
@@ -83,7 +86,7 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,monochrom
     for(const field of settings){
       const key=field.name as Slider
       field.value=String(active[key])
-      const value=key==='simulationSpeed'||key==='speed'?current[key].toFixed(2)+'×':
+      const value=key==='simulationSpeed'||key==='speed'?current[key].toFixed(field.step==='0.025'?3:2)+'×':
         key==='intensity'?current.intensity+'°':key==='stoveRadius'?current[key].toFixed(1)+' m':
         key.endsWith('Y')?current[key].toFixed(2):field.value+'%'
       field.parentElement!.querySelector('output')!.value=value

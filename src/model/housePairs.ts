@@ -1,10 +1,10 @@
 import {canopy} from './clearing'
 import {bearing,ease} from './sequence'
-import {lerp} from './math'
+import {clamp,lerp} from './math'
 import {faces,facadeSettings,type Design,type Face,type Region,type Facade} from './recipe'
 import {footprint,wallHeight} from './layout'
 import {crest} from './profile'
-import {batches,morphBatch,throughTurn} from './houseStudies'
+import {batches,morphBatch,morphSeconds,throughTurn} from './houseStudies'
 
 // Each pairing starts with the house whose joinery we want to keep. The
 // optional indices match rooms in the second design to the first one's rooms.
@@ -42,7 +42,22 @@ export const pairs:Pair[]=[
   {name:'Old Timey',ids:[15,49],match:[0,-1,-1]},
   {name:'Rain collector',ids:[11,7]},
 ]
-export const studies=[...pairs,...batches]
+// The map at a destination matches the *surviving* rooms from the previous
+// leg. Keep the drum on the round tank and the stair wing on the cross roof.
+type Run={name:string;ids:number[];match?:Record<number,number[]>}
+export const longRuns:Run[]=[
+  {name:'Ridge line',ids:[45,7,8,14,52]},
+  {name:'Water towers',ids:[32,5,33],match:{33:[0,2,1]}},
+  {name:'Dome workshop',ids:[47,53,40]},
+  {name:'Dairy yard',ids:[17,37,43,20,34]},
+  {name:'Folded lanterns',ids:[35,51,4,50]},
+  {name:'Peaked roofs',ids:[12,18,58,46]},
+  {name:'Double sheds',ids:[23,26,21,27,44]},
+  {name:'Crossing ridges',ids:[22,48,30],match:{30:[0,2]}},
+  {name:'Porch light',ids:[26,56,23,2],match:{2:[0,2]}},
+]
+export const studies=[...pairs,...batches,...longRuns]
+export const longStart=studies.length-longRuns.length
 // Each study has a unique lead design. Keep its existing kit, room map
 // and duration when moving it into the opening reel.
 const favorites=[7,54,34,16,15,11,14,1,10]
@@ -54,6 +69,9 @@ export const batchGrove=[
   {x:-.57,z:-5.37,yaw:2.26,...canopy(true,4.54)},
   {x:2.03,z:-4.2,yaw:.54,...canopy(true,6.42)},
 ]
+// The domes and the lantern walkway reach farther left. Set the near tree
+// back once for the entire long sequence, including the transitions.
+export const longGrove=batchGrove.map((tree,i)=>i?tree:{...tree,x:-4.44,z:-1.06})
 export const favoriteCount=favorites.length
 export const studyOrder=[
   ...favorites.map(id=>studies.findIndex(g=>g.ids[0]===id)),
@@ -71,7 +89,7 @@ export function favoriteAt(loops:readonly {seconds:number}[],index:number,elapse
   }
   return {index,time}
 }
-export const pairSeconds=2.45
+export const pairSeconds=morphSeconds
 const dims=['x','y','z','span','depth','wall','skew','taper','fall','flare',
   'bulge','cap','rise','ridge','eave','projection','rough','trim','spacing'] as const
 const singlePitch=(r:Region)=>r.roof==='lean'||r.roof==='shed'||r.roof==='flat'
@@ -245,11 +263,10 @@ export function morphPair(pair:Pair,a:Design,b:Design){
     }
     return {...a,name:!retained&&t>=change?b.name:a.name,parts}
   }
-  const seconds=2*pairSeconds
-  // Traverse exactly the same parameter path in reverse on the return leg.
+  const seconds=pairSeconds
   const sample=(time:number,continuous=false)=>{
-    const phase=(Math.max(0,time)%seconds)/pairSeconds
-    return pose(continuous?throughTurn(Math.min(phase,2-phase)):.5-.5*Math.cos(phase*Math.PI))
+    const phase=clamp(time/seconds)
+    return pose(continuous?throughTurn(phase):.5-.5*Math.cos(phase*Math.PI))
   }
   // The tilted bridge swings beyond both end poses during retraction.
   const stops=[a,pose(1)]
@@ -257,7 +274,27 @@ export function morphPair(pair:Pair,a:Design,b:Design){
   return {sample,seconds,stops}
 }
 
+// Keep each cut as the literal start of the next morph. Restarting from the
+// catalogue here would switch seed, roof kit and board layout at every join.
+function chain(run:Run,house:(n:number)=>Design){
+  const first=run.ids[0],stops=[house(first)]
+  const legs=run.ids.slice(1).map(id=>{
+    const pair=morphPair({name:run.name,ids:[first,id],match:run.match?.[id]},stops.at(-1)!,house(id))
+    stops.push(pair.stops[1])
+    return pair
+  })
+  const seconds=legs.length*pairSeconds
+  function sample(time:number,continuous=false){
+    if(time<=0)return stops[0]
+    if(time>=seconds)return stops.at(-1)!
+    const phase=time/pairSeconds,index=Math.min(legs.length-1,Math.floor(phase))
+    return legs[index].sample((phase-index)*pairSeconds,continuous)
+  }
+  return {seconds,stops,sample}
+}
+
 export function makeStudy(index:number,house:(n:number)=>Design){
+  if(index>=longStart)return chain(longRuns[index-longStart],house)
   const group=studies[index]
   if(index<pairs.length)return morphPair(pairs[index],house(group.ids[0]),house(group.ids[1]))
   return morphBatch(group.ids.map(house))

@@ -1,5 +1,5 @@
-import { studies, pairs, studyOrder, batchGrove, favoriteAt, favoriteCount, makeStudy } from './model/housePairs'
-import { batchAt, leaveBatch, batchCollapse, batchTiming, batchProgress, batchTime, batchSeconds, boomStage, boomSeconds, hasFourStages, type BoomStage } from './model/houseStudies'
+import { studies, pairs, studyOrder, longRuns, longStart, longGrove, batchGrove, favoriteAt, favoriteCount, makeStudy } from './model/housePairs'
+import { BatchPlayback, runDuration, playbackAge, playbackTime, zenith, leaveBatch, batchCollapse, batchSeconds, boomStage, boomSeconds, hasFourStages, type BoomStage } from './model/houseStudies'
 import { assemblyCuts, cutSeconds, assemblyOrder, assemblySeconds, assemblyDuration } from './view/assembly'
 import cover from './view/cover.json'
 import { columnFrame, columnGrove, columnSeconds, cleanCabins, columnPreset } from './model/column'
@@ -7,7 +7,7 @@ import { clearing } from './model/clearing'
 import { generate } from './model/generate'
 import { resolve } from './model/layout'
 import { paperControls, papers } from './view/paper'
-import { clamp, hash } from './model/math'
+import { hash } from './model/math'
 import type { Design } from './model/recipe'
 import { coverOrder, filmOrder, library, squareOrder } from './model/library'
 import { lifePlan, timing, restored, housePhases } from './model/lifetime'
@@ -72,6 +72,7 @@ const ageSlider=document.querySelector<HTMLInputElement>('#batchAge')!
 const ageControl=document.querySelector<HTMLElement>('#ageControl')!
 const structureName=document.querySelector<HTMLElement>('#structureName')!
 const transport=document.querySelector<HTMLButtonElement>('#assemblyPlay')!
+const ageTransport=document.querySelector<HTMLButtonElement>('#agePlay')!
 if(assembly){
   document.title='Handmade Utopia — '+(boom?'Boom':sliding?'Batches':'Volume assembly')
   if(boom||sliding)document.body.classList.add('study-mode')
@@ -133,20 +134,29 @@ const order=square?squareOrder:sliding?batches.map(group=>group.ids[0]-1):
 let current=order.indexOf(initial)
 if(current<0&&sliding)current=batches.findIndex(group=>group.ids.includes(initial+1))
 current=Math.max(0,current)
+if(sliding&&query.get('long')==='1'&&current<longStart)current=longStart
+let playLong=sliding&&batchCycle&&current>=longStart&&query.get('all')!=='1'
 let playFavorites=sliding&&(batchCycle?current<favoriteCount&&query.get('all')!=='1':!query.has('design'))
+function batchIndex(index:number){
+  const first=playLong?longStart:0
+  const count=playLong?longRuns.length:playFavorites?favoriteCount:batches.length
+  return first+(index-first+count)%count
+}
 const controller=new AbortController()
 const program=order.map(id=>library[id])
 // Keep the same framing when cutting a shorter sequence.
 const site=sharedSite(filmOrder.map(id=>library[id]))
 const batchSite={...site,fixedTrees:batchGrove,fixedFrame:{y:3.13,width:9.72,height:9.4}}
+const longSite={...site,fixedTrees:longGrove,fixedFrame:{y:3.13,width:10.8,height:10.1}}
 const loops=sliding?studyOrder.map(i=>makeStudy(i,id=>restored(site.placements.get(library[id-1])!))):[]
 const batchPicker=document.querySelector<HTMLSelectElement>('#batchPicker')!
 if(sliding){
   batchPicker.hidden=false
   batchPicker.add(new Option(favoriteCount+' favorites · Full lifecycle','favorites'))
+  batchPicker.add(new Option('Long runs · 3–5 designs','long'))
   batchPicker.add(new Option('All '+batches.length+' batches · Full lifecycle','all'))
   batchPicker.add(new Option(favoriteCount+' favorites · Shapes only','shapes'))
-  const options=['Favorites','House pairs','Original loops'].map(label=>{
+  const options=['Favorites','House pairs','Original groups','Long runs · 3–5 designs'].map(label=>{
     const group=document.createElement('optgroup')
     group.label=label
     batchPicker.add(group)
@@ -154,25 +164,27 @@ if(sliding){
   })
   batches.forEach(({ids,name},i)=>{
     const pair=studyOrder[i]<pairs.length
-    const label=pair?ids.map(id=>id+' '+library[id-1].name).join(' ↔ '):name+' · '+ids.join(' / ')
-    options[i<favoriteCount?0:pair?1:2].append(new Option(label,String(i)))
+    const label=pair?ids.map(id=>id+' '+library[id-1].name).join(' → '):name+' · '+ids.join(' / ')
+    options[i>=longStart?3:i<favoriteCount?0:pair?1:2].append(new Option(label,String(i)))
   })
   batchPicker.addEventListener('change',()=>{
     const choice=batchPicker.value
     const index=Number(choice)
     const wasCycling=batchCycle
     batchCycle=choice!=='shapes'
+    playLong=choice==='long'||index>=longStart
     playFavorites=choice==='favorites'||choice==='shapes'||index<favoriteCount
     held=false
+    player.structurePlaying=player.agePlaying=true
     updateHold()
-    const destination=Number.isInteger(index)?index:0
+    const destination=Number.isInteger(index)?index:playLong?longStart:0
     if(wasCycling&&batchCycle&&engines.length)changeBatch(destination)
     else {target=undefined;rebuilding=false;show(destination)}
     batchPicker.blur()
   },{signal:controller.signal})
 }
 function studyDuration(){
-  return batchCycle?batchSeconds:sliding?loops[current].seconds:boom?boomSeconds:assemblyDuration(cycling)
+  return sliding?loops[current].seconds:boom?boomSeconds:assemblyDuration(cycling)
 }
 // Share the framing and house placements, but vary the forest in each row.
 const sites=canvases.map((_,row)=>{
@@ -209,8 +221,9 @@ let held=query.has('hold')?query.get('hold')!=='0':!film&&!column&&!stills&&!ass
 let engines:Engine[]=[]
 const sceneAt=(row:number)=>reel[(current+(sameHouse?0:row))%reel.length]
 let lastBeat:BoomStage|undefined
-// Age drives the cut. Structure advances alongside it from its own scrub position.
-let structureTime=0
+const player=new BatchPlayback()
+player.structurePlaying=player.agePlaying=!held
+const legs=(index:number)=>batches[index].ids.length-1
 let lastBatch:{age:number;shape:number;pose:Design}|undefined
 function seek(){
   engines.forEach((engine,row)=>{
@@ -219,7 +232,7 @@ function seek(){
       timeline.valueAsNumber=shot
       engine.showAssemblyCut(cuts[shot].rooms)
     }else if(batchCycle){
-      const progress=batchProgress(elapsed),shape=batchProgress(structureTime,'loop')
+      const {shape,age:progress}=player
       if(lastBatch?.age===progress&&lastBatch.shape===shape)return
       const loop=loops[current]
       for(const slider of [timeline,ageSlider]){
@@ -229,11 +242,12 @@ function seek(){
       }
       // Scrubbing Age reuses the selected cut, including its roof and openings.
       const pose=lastBatch?.shape===shape?lastBatch.pose:
-        shape===0||shape===1?loop.stops[0]:loop.sample(shape*loop.seconds,true)
-      engine.morphHouse(pose,progress,lastBatch?.age===progress)
+        shape===0?loop.stops[0]:loop.sample(shape*loop.seconds,true)
+      engine.morphHouse(pose,progress,!player.agePlaying&&lastBatch?.age===progress)
       lastBatch={age:progress,shape,pose}
-      if(progress>=batchCollapse||(target!==undefined&&elapsed<.35)){
-        const next=target??(current+1)%(playFavorites?favoriteCount:loops.length)
+      if((player.structurePlaying&&(player.agePlaying?progress>=batchCollapse:shape>.92))||
+         (target!==undefined&&elapsed<.35)){
+        const next=target??batchIndex(current+1)
         engine.warmBatch(loops[next].stops)
       }
     }else if(assembly){
@@ -273,12 +287,14 @@ function show(index:number,build=false,offset=0){
     structureName.hidden=false
     timeline.setAttribute('aria-label','Structure')
     if(!batchCycle)timeline.removeAttribute('aria-valuetext')
-    batchPicker.value=batchCycle?(playFavorites?'favorites':'all'):playFavorites?'shapes':String(current)
+    batchPicker.value=batchCycle?(playFavorites?'favorites':playLong?'long':'all'):playFavorites?'shapes':String(current)
     caption.textContent=group.name+' · '+group.ids.join(' / ')
     const url=new URL(location.href)
     if(batchCycle)url.searchParams.delete('cycle')
     else url.searchParams.set('cycle','0')
-    if(batchCycle&&!playFavorites)url.searchParams.set('all','1')
+    if(playLong)url.searchParams.set('long','1')
+    else url.searchParams.delete('long')
+    if(batchCycle&&!playFavorites&&!playLong)url.searchParams.set('all','1')
     else url.searchParams.delete('all')
     if((batchCycle&&current===0)||(!batchCycle&&playFavorites))url.searchParams.delete('design')
     else url.searchParams.set('design',String(group.ids[0]))
@@ -287,7 +303,7 @@ function show(index:number,build=false,offset=0){
   if(boom||sliding){
     lastBeat=undefined
     lastBatch=undefined
-    structureTime=offset
+    if(batchCycle)player.start(legs(current),offset)
     timeline.max=String(batchCycle?1:studyDuration())
   }
   if(!engines.length)return
@@ -295,7 +311,7 @@ function show(index:number,build=false,offset=0){
   const model=sameHouse?generate(restored(reel[index].placed),true,!!reel[index].plan.clearSeconds):undefined
   engines.forEach((engine,row)=>{
     const {placed,plan,coverSite}=sceneAt(row)
-    const lot=sliding&&index<favoriteCount?batchSite:coverSite??sites[row]
+    const lot=sliding&&index>=longStart?longSite:sliding&&index<favoriteCount?batchSite:coverSite??sites[row]
     if(assembly)engine.play(!boom&&!cuts.length)
     engine.rebuild(placed,false,false,lot.reference,cuts.length||boom||sliding?undefined:plan,lot,model,loops[index]?.stops)
   })
@@ -317,8 +333,11 @@ function stand(){
 function updateHold(){
   if(assembly){
     hold.textContent=held?'Play assembly':'Pause assembly'
-    transport.setAttribute('aria-label',hold.textContent)
-    transport.setAttribute('aria-pressed',String(!held))
+    const moving=batchCycle?player.structurePlaying:!held
+    transport.setAttribute('aria-label',sliding?(moving?'Pause structure':'Play structure'):hold.textContent)
+    transport.setAttribute('aria-pressed',String(moving))
+    ageTransport.setAttribute('aria-label',player.agePlaying?'Pause age':'Play age')
+    ageTransport.setAttribute('aria-pressed',String(player.agePlaying))
     return
   }
   hold.textContent=phases||stills?(held?'Play sequence':'Hold house'):(held?'Play film':'Hold house')
@@ -337,12 +356,20 @@ const wrap=(index:number)=>((index%cycleLength+cycleLength)%cycleLength)%reel.le
 let target:number|undefined
 let rebuilding=false
 function changeBatch(index:number){
+  if(!player.agePlaying){
+    target=undefined
+    rebuilding=false
+    show(index)
+    return
+  }
+  // Leaving a partly open frame should retract it, not flash a finished roof.
+  elapsed=playbackTime(player.age)
   target=index
   rebuilding=false
 }
 function step(delta:number){
   const base=target??current
-  const index=playFavorites?(base+delta+favoriteCount)%favoriteCount:wrap(base+delta*stride)
+  const index=batchCycle||playFavorites?batchIndex(base+delta):wrap(base+delta*stride)
   if(batchCycle&&engines.length){changeBatch(index);return}
   if(!engines.length||sameHouse||column||coverReel||assembly){
     show(index)
@@ -357,7 +384,6 @@ function step(delta:number){
 
 function navigate(dt:number){
   if(batchCycle){
-    const before=elapsed
     if(target!==undefined){
       elapsed=leaveBatch(elapsed,dt/1.5)
       if(elapsed===0||elapsed===batchSeconds){
@@ -369,10 +395,10 @@ function navigate(dt:number){
         return
       }
     }else{
-      elapsed=Math.min(batchTiming.build,elapsed+dt/1.5)
-      if(elapsed===batchTiming.build)rebuilding=false
+      elapsed=Math.min(zenith.start,elapsed+dt/1.5)
+      if(elapsed===zenith.start)rebuilding=false
     }
-    structureTime=clamp(structureTime+(elapsed-before),0,batchTiming.loop)
+    player.age=playbackAge(elapsed)
     seek()
     return
   }
@@ -421,15 +447,27 @@ if(assembly){
     url.searchParams.set('cycle',cycling?'1':'0')
     history.replaceState(history.state,'',url)
   },{signal})
-  transport.addEventListener('click',()=>hold.click(),{signal})
-  function pauseForScrub(){
+  function setTracks(structure:boolean,age:boolean){
     target=undefined
     rebuilding=false
-    held=true
+    player.structurePlaying=structure
+    player.agePlaying=age
+    held=player.paused
     last=0
     updateHold()
   }
+  transport.addEventListener('click',()=>{
+    if(batchCycle)setTracks(!player.structurePlaying,player.agePlaying)
+    else hold.click()
+  },{signal})
+  ageTransport.addEventListener('click',()=>setTracks(player.structurePlaying,!player.agePlaying),{signal})
   for(const slider of [timeline,ageSlider]){
+    function pauseForScrub(){
+      if(batchCycle){
+        if(slider===timeline&&player.structurePlaying)setTracks(false,player.agePlaying)
+        if(slider===ageSlider&&player.agePlaying)setTracks(player.structurePlaying,false)
+      }else setTracks(false,false)
+    }
     if(sliding)slider.addEventListener('pointerdown',pauseForScrub,{signal})
     slider.addEventListener('input',()=>{
       pauseForScrub()
@@ -438,8 +476,8 @@ if(assembly){
         cutTo(slider.valueAsNumber)
         return
       }
-      if(batchCycle&&slider===timeline)structureTime=batchTime(slider.valueAsNumber,'loop')
-      else elapsed=batchCycle?batchTime(slider.valueAsNumber):slider.valueAsNumber
+      if(batchCycle)player.scrub(slider===timeline?'structure':'age',slider.valueAsNumber)
+      else elapsed=slider.valueAsNumber
       seek()
     },{signal})
     slider.addEventListener('pointerup',()=>slider.blur(),{signal})
@@ -575,7 +613,16 @@ window.addEventListener('keydown',e=>{
     return
   }
   if(assembly&&e.code==='KeyR'){
-    if(!e.repeat){target=undefined;rebuilding=false;structureTime=elapsed=0;held=false;last=0;updateHold();if(cuts.length)cutTo(0);else seek()}
+    if(!e.repeat){
+      target=undefined;rebuilding=false;elapsed=last=0;held=false
+      if(batchCycle){
+        player.structurePlaying=player.agePlaying=true
+        player.start(legs(current))
+      }
+      updateHold()
+      if(cuts.length)cutTo(0)
+      else seek()
+    }
     return
   }
   if((coverScenes||square||assembly||finishedColumn)&&e.code==='Space'&&!(e.target instanceof HTMLButtonElement)){
@@ -598,6 +645,7 @@ for(const button of lights)button.addEventListener('click',()=>{
 },{signal})
 hold.addEventListener('click',()=>{
   held=!held
+  if(batchCycle)player.structurePlaying=player.agePlaying=!held
   updateHold()
   if(assembly){target=undefined;rebuilding=false;last=0;return}
   if(coverReel||finishedColumn){
@@ -611,11 +659,28 @@ hold.addEventListener('click',()=>{
   else if(column){elapsed=0;last=0;seek()}
 },{signal})
 
+function advanceBatch(dt:number){
+  const remainder=player.advance(dt,legs(current))
+  if(remainder===undefined){seek();return}
+  // A dropped frame can land in a group with a different number of designs.
+  let next=batchIndex(current+1),offset=remainder
+  for(;;){
+    const duration=player.agePlaying?runDuration(legs(next)):loops[next].seconds
+    if(offset<duration)break
+    offset-=duration
+    next=batchIndex(next+1)
+  }
+  show(next,false,offset)
+}
+
 function tick(now:number){
   const speed=engines[0].simulationSpeed
   if(!document.hidden&&(target!==undefined||rebuilding)){
     const dt=last?Math.min(.05,(now-last)*.001*(speed||1.5)):0
     navigate(dt)
+    last=now
+  }else if(!document.hidden&&!held&&speed>0&&batchCycle){
+    advanceBatch(last?(now-last)*.001*speed/1.5:0)
     last=now
   }else if(!document.hidden&&!held&&speed>0){
     const {plan}=reel[current]
@@ -625,12 +690,10 @@ function tick(now:number){
     const rate=column||stills||assembly?speed/1.5:speed
     const dt=last?(now-last)*.001*rate:0
     elapsed+=dt
-    if(batchCycle)structureTime=Math.min(batchTiming.loop,structureTime+dt)
     last=now
-    if((batchCycle||playFavorites)&&elapsed+(batchCycle?1e-9:0)>=duration){
-      const next=batchCycle?batchAt(current,elapsed,playFavorites?favoriteCount:batches.length):
-        favoriteAt(loops,current,elapsed)
-      if(next.index!==current||batchCycle)show(next.index,false,next.time)
+    if(playFavorites&&elapsed>=duration){
+      const next=favoriteAt(loops,current,elapsed)
+      if(next.index!==current)show(next.index,false,next.time)
       elapsed=next.time
       last=now
     }else if(elapsed>=duration){

@@ -80,6 +80,8 @@ export interface Region extends Facade {
   spacing: number
   fitting: typeof fittings[number]
   stove: boolean
+  /** Fixed roof penetration (fractions of span and depth) for moving additions. */
+  movingFlue?: [number,number]
   wear: number
   loss: number
   gaps: number
@@ -186,6 +188,11 @@ export function readDesign(data: unknown): Design {
     if (r.dock !== 'free') {
       if (!raw.parent || typeof raw.parent !== 'string') throw Error('Missing parent.')
       r.parent = raw.parent
+    }
+    if(raw.movingFlue!==undefined){
+      const seat=raw.movingFlue
+      if(!Array.isArray(seat)||seat.length!==2||seat.some(x=>!Number.isFinite(x)||Math.abs(x)>.5))throw Error('Invalid chimney position.')
+      r.movingFlue=[seat[0],seat[1]]
     }
     r.corners=[]
     if(raw.corners!==undefined) {

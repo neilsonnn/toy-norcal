@@ -154,18 +154,20 @@ function tend(room:Room,hearth?:Hearth){
   }))
 }
 
-export function furnish(carpenters:Carpenter[]){
+export function furnish(carpenters:Carpenter[],moving=false){
   // A roof over posts is still outdoors. The low-walled pyramid is
   // enclosed by the roof itself. Exterior fittings are placed separately.
   const rooms=carpenters.filter(({r})=>r.roof!=='none'&&r.cladding!=='frame'&&
     (r.cladding!=='open'||r.roof==='pyramid'))
     .map(survey).filter(room=>room.ceiling(room.center)>1.23)
   const area=(r:Room)=>r.c.r.span*r.c.r.depth
-  rooms.sort((a,b)=>area(b)-area(a))
+  rooms.sort((a,b)=>(moving?Number(!!b.c.vent)-Number(!!a.c.vent):0)||area(b)-area(a))
   const main=rooms[0]
   if(!main)return
   const {c}=main
-  const hearth=fireplace(main)
+  // With a fixed stack, furniture clearances can only move the stove
+  // inside. Never drill a second hole when a room crosses the roof.
+  const hearth=!moving||c.vent?fireplace(main):undefined
   const kitchen=galley(main)
   const chair=reading(main)
   books(main)

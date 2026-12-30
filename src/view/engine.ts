@@ -610,7 +610,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   }
   function morphHouse(current:Design,age?:number,reshape=false){
     planOverlay={seconds:assemblySeconds,opacity:.45*(age===undefined?1:batchInk(age))}
-    if(age===undefined){paintAssembly(current,Infinity);return}
+    if(age===undefined){paintAssembly(current,Infinity,undefined,'moving');return}
     if(!timberStream||!glassStream)return
     // A manual edit at fixed age replaces the house, so its rubble must
     // come from this shape alone. Playback keeps the original landing poses.
@@ -629,10 +629,10 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     lifeDetails(b,plan)(frame)
     draw()
   }
-  function paintAssembly(current:Design,buildTime:number,stage?:BoomStage){
+  function paintAssembly(current:Design,buildTime:number,stage?:BoomStage,mode:true|'moving'=true){
     if(!timberStream||!glassStream||!finalAssembly)return
     lastLife=undefined
-    b=current===design?finalAssembly:generate(current,true,false,stage)
+    b=current===design?finalAssembly:generate(current,mode,false,stage)
     const times=new Map(b.layout.active.map((f,i)=>[f.region.id,localTime(buildTime,i)]))
     timberStream.update(b.solid,times)
     glassStream.update(b.panes,times)

@@ -13,7 +13,7 @@ export const lantern:Design={
   lot:{...lot,grade:3,aspect:159,trees:2,ferns:6,stones:4},
   parts:[
     section('stacks','Cabin',{name:'The lending room',span:3.74,depth:2.97,y:.323,turn:11,
-      wall:2.12,roof:'flat',fall:-.046,eave:.54,cover:'boards',foot:'skids',spacing:3.12,
+      wall:2.12,roof:'flat',movingFlue:[.42,.39],fall:-.046,eave:.54,cover:'boards',foot:'skids',spacing:3.12,
       cladding:'salvaged',entry:'right',door:'glazed',jamb:-.47,deck:'stoop',projection:.84,
       room:'sitting',window:'pane',width:.382,offset:.79,height:.545,sill:.271,wear:.74,rough:.89,
       other:{left:{window:'none'},right:{window:'grid',width:.74,panes:2,offset:0,cladding:'staves'},

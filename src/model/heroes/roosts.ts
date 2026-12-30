@@ -5,6 +5,7 @@ import {add,axisX,distance,lift,mix,next,scale,unit,up,type P} from '../math'
 import {crown} from '../layout'
 import {pavilion,runoff} from '../envelope'
 import {settle} from '../roofSurface'
+import {placeFlue} from '../roof'
 
 export const roost:Design={
   version:1,seed:6151,name:'The tape room',family:'Lookouts',
@@ -82,6 +83,7 @@ export function roofRoost(c:Carpenter){
     if(i%2===0)c.beam(lift(left,.121),lift(fan(i===2?1.082:1.036,0),.156),.143,.061,c.tint(trim),up,.008)
   }
   c.tube(lift(peak,-.036),lift(peak,.061),.108,iron,8,.06)
+  if(c.r.stove)placeFlue(c,mix(eye,mix(tips[4],tips[5],.5),.46))
   return true
 }
 

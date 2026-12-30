@@ -7,7 +7,7 @@ import {planRepairs,sharedRepairSites} from '../src/model/repairs'
 import {makeStudy,studyOrder,favoriteCount} from '../src/model/housePairs'
 import {assemblyMesh} from '../src/view/assemblyMesh'
 import {sharedSite} from '../src/model/sharedSite'
-import {batches,batchAt,leaveBatch,batchCollapse,throughTurn,batchInk,batchProgress,batchTime,batchSeconds,batchTiming,batchLife,boomBeat,boomDesign,boomStage,boomStages,hasFourStages,morphBatch,morphSeconds} from '../src/model/houseStudies'
+import {BatchPlayback,runDuration,morphSeconds,batches,batchAt,slideTime,playbackAge,playbackTime,zenith,leaveBatch,batchCollapse,throughTurn,batchInk,batchProgress,batchTime,batchSeconds,batchTiming,batchLife,boomBeat,boomDesign,boomStage,boomStages,hasFourStages,morphBatch} from '../src/model/houseStudies'
 
 const site=sharedSite(library)
 const house=(number:number)=>restored(site.placements.get(library[number-1])!)
@@ -16,6 +16,75 @@ const builtAt=batchTiming.build
 const rubbleAt=builtAt+batchTiming.age
 const leg=rubbleAt+batchTiming.clear
 const finished=builtAt/leg
+
+it('spends one eased slide on every transition and fixed time on the two ends',()=>{
+  const player=new BatchPlayback()
+  expect(throughTurn(.1)).toBeLessThan(.04)
+  expect(throughTurn(.9)).toBeGreaterThan(.96)
+  for(const legs of [1,2,3,4]){
+    player.start(legs)
+    expect(player.age).toBe(0)
+    player.advance(zenith.start,legs)
+    expect(player.shape).toBe(0)
+    expect(player.age).toBe(finished)
+    for(let i=0;i<legs;i++){
+      player.advance(morphSeconds/2,legs)
+      expect(player.shape).toBeCloseTo((i+.5)/legs)
+      expect(player.age).toBeLessThan(finished)
+      player.advance(morphSeconds/2,legs)
+      expect(player.shape).toBeCloseTo((i+1)/legs)
+      expect(player.age).toBe(finished)
+    }
+    player.advance(.4,legs)
+    expect(player.shape).toBeCloseTo(1)
+    expect(player.age).toBeGreaterThan(finished)
+    expect(player.advance(batchSeconds-batchTiming.loop-.4+.007,legs)).toBeCloseTo(.007)
+    expect(runDuration(legs+1)-runDuration(legs)).toBeCloseTo(morphSeconds)
+  }
+})
+
+it('plays Age on a fixed drawing and Structure across cuts at one fixed age',()=>{
+  const p=new BatchPlayback()
+  p.start(4,1)
+  p.scrub('structure',.37)
+  const age=p.age
+  p.advance(.6,4)
+  expect(p.shape).toBe(.37)
+  expect(p.age).toBeCloseTo(age+.1)
+  p.advance(batchSeconds,4)
+  expect(p.shape).toBe(.37)
+  expect(p.age).toBeCloseTo(age+.1)
+  p.scrub('age',.22)
+  expect(p.paused).toBe(true)
+  p.advance(10,4)
+  expect([p.shape,p.age]).toEqual([.37,.22])
+  p.structurePlaying=true
+  p.advance(.6,4)
+  expect(p.shape).toBeCloseTo(.47)
+  expect(p.age).toBe(.22)
+  const extra=p.advance(.53*4*morphSeconds+.03,4)
+  expect(extra).toBeCloseTo(.03)
+  p.start(2,extra)
+  expect(p.age).toBe(.22)
+  expect(p.shape).toBeCloseTo(.01)
+  p.agePlaying=true
+  p.advance(.01,2)
+  expect(p.age).toBeGreaterThan(.22)
+  expect(p.age).toBeLessThan(finished)
+  p.advance(.5,2)
+  expect(p.shape).toBeGreaterThan(.01)
+})
+
+it('resumes a worn house without snapping to the last drawing',()=>{
+  const p=new BatchPlayback()
+  p.scrub('structure',.31)
+  p.scrub('age',.67)
+  p.structurePlaying=p.agePlaying=true
+  p.advance(.06,3)
+  expect(p.shape).toBe(.31)
+  expect(p.age).toBeGreaterThan(.67)
+  expect(p.advance(1,3)).toBeGreaterThan(0)
+})
 
 it('advances continuously, carrying fractional frames through favorites and the full library',()=>{
   expect(leg).toBe(batchSeconds)
@@ -39,7 +108,7 @@ it('advances continuously, carrying fractional frames through favorites and the 
   }
 })
 
-it('finishes Loop before the last impacts and scrubs each slider on its own scale',()=>{
+it('finishes Structure before the last impacts and scrubs each slider on its own scale',()=>{
   for(const track of ['loop','age'] as const){
     for(const p of [0,.001,.12,finished,.51,.95,1])expect(batchProgress(batchTime(p,track),track)).toBeCloseTo(p)
   }
@@ -57,15 +126,58 @@ it('finishes Loop before the last impacts and scrubs each slider on its own scal
   expect(batchInk(1)).toBe(0)
 })
 
-it('rounds the turns without holding and always reaches bare ground on a skip',()=>{
+it('keeps the full manual Age range independent of the moving house',()=>{
+  expect(zenith.end-zenith.start).toBeGreaterThan(leg/2)
+  const d=house(7),layout=generate(d,true).layout
+  for(let i=0;i<=360;i++){
+    const seconds=i/60,age=playbackAge(seconds)
+    expect(playbackTime(age,seconds)).toBeCloseTo(seconds)
+    expect(playbackAge(playbackTime(i/360))).toBeCloseTo(i/360)
+    const r=batchLife(d,layout,age).frame.rooms[0]
+    if(seconds>=zenith.start&&seconds<=zenith.end){
+      expect(age).toBe(finished)
+      expect(r.built).toBe(1)
+      expect(r.decay).toBe(0)
+    }
+    if(seconds<=batchTiming.loop)expect(r.step).toBe(0)
+  }
+  expect(playbackAge(rubbleAt)).toBe(batchCollapse)
+})
+
+it('opens the frame during every slide, finishes each design and only ages the last one',()=>{
+  const d=house(7),layout=generate(d,true).layout
+  for(const legs of [1,2,3,4]){
+    const at=(seconds:number)=>{
+      const shape=batchProgress(slideTime(seconds),'loop')
+      const age=playbackAge(seconds,shape,legs)
+      return batchLife(d,layout,age).frame.rooms[0]
+    }
+    const during=(t:number)=>at(zenith.start+t*(batchTiming.loop-zenith.start)/legs)
+    expect(at(0).built).toBe(0)
+    expect(slideTime(zenith.start)).toBe(0)
+    for(let i=0;i<legs;i++){
+      expect(during(i).built).toBe(1)
+      expect(during(i+.5).built).toBeGreaterThan(buildAt.frame)
+      expect(during(i+.5).built).toBeLessThan(buildAt.Cladding)
+      expect(during(i+1).built).toBe(1)
+      expect(during(i+1).decay).toBe(0)
+    }
+    expect(slideTime(zenith.end)).toBe(batchTiming.loop)
+    expect(at(zenith.end).built).toBe(1)
+    expect(at(zenith.end+.15).decay).toBeGreaterThan(0)
+    expect(at(rubbleAt).collapse).toBe(true)
+  }
+})
+
+it('rounds the transitions and always reaches bare ground on a skip',()=>{
   expect(throughTurn(0)).toBe(0)
   expect(throughTurn(.5)).toBe(.5)
   expect(throughTurn(1)).toBe(1)
   for(let i=0;i<100;i++)expect(throughTurn((i+1)/100)).toBeGreaterThan(throughTurn(i/100))
-  for(const from of [0,.5,builtAt-.01,builtAt,3,5,leg-.001,leg]){
+  for(const from of [0,.5,zenith.start-.01,zenith.start,3,5,leg-.001,leg]){
     let t=from
     for(let i=0;i<60;i++)t=leaveBatch(t,1/60)
-    expect(t).toBe(from<builtAt?0:leg)
+    expect(t).toBe(from<zenith.start?0:leg)
     expect(batchInk(batchProgress(t))).toBe(0)
   }
 })
@@ -73,11 +185,11 @@ it('rounds the turns without holding and always reaches bare ground on a skip',(
 it('keeps fallen roof stock still across recuts, clears it, and starts the next life empty',()=>{
   const loop=makeStudy(studyOrder[0],house)
   const material=new MeshBasicMaterial(),solid=assemblyMesh(material)
-  const collapsed=loop.stops[0]
+  const collapsed=loop.sample(loop.seconds,true)
   const final=generate(collapsed,'moving')
   let landedPositions:Float32Array|undefined
   function draw(t:number){
-    const shape=batchProgress(batchTime(t),'loop')
+    const shape=batchProgress(playbackTime(t),'loop')
     const d=shape===1?collapsed:loop.sample(shape*loop.seconds,true)
     const b=shape===1?final:generate(d,'moving')
     const {frame,plan}=batchLife(d,b.layout,t)
@@ -98,7 +210,7 @@ it('keeps fallen roof stock still across recuts, clears it, and starts the next 
     const landed=Array.from(indices).filter(v=>v>=start)
     return {count:indices.length,first:landed.length?g.attributes.position.array.slice(landed[0]*3,landed[0]*3+9):null}
   }
-  const a=draw(batchProgress(batchTiming.loop-.1))
+  const a=draw(.81)
   expect(a.first).not.toBeNull()
   expect(draw(batchCollapse).first).toEqual(a.first)
   const counts=Array.from({length:31},(_,i)=>draw(batchProgress(rubbleAt+i/60)).count)
@@ -110,7 +222,7 @@ it('keeps fallen roof stock still across recuts, clears it, and starts the next 
   material.dispose()
 })
 
-it('runs one complete shape loop through construction, repairs and collapse for every favorite',()=>{
+it('moves from the first shape to the last before collapse for every favorite',()=>{
   for(const index of studyOrder.slice(0,favoriteCount)){
     const loop=makeStudy(index,house)
     for(const p of [0,finished,.5,.93,1]){
@@ -122,7 +234,7 @@ it('runs one complete shape loop through construction, repairs and collapse for 
       if(p===finished)expect(frame.rooms.every(r=>r.built===1)).toBe(true)
       if(p===1)expect(frame.rooms.every(r=>r.collapse)).toBe(true)
     }
-    expect(loop.sample(loop.seconds)).toEqual(loop.stops[0])
+    expect(loop.sample(loop.seconds,true)).not.toEqual(loop.stops[0])
   }
 },15000)
 
@@ -251,15 +363,16 @@ it('uses four cuts with solid walls before openings and no early roof glass',()=
   }
 },15000)
 
-it('keeps each room and material kit while interpolating and closing every loop',()=>{
+it('keeps each room and material kit and ends on the final design',()=>{
   for(const {ids} of batches){
     const designs=ids.map(house)
-    const {sample,seconds}=morphBatch(designs)
-    expect(sample(seconds)).toEqual(sample(0))
-    for(const [i,d] of designs.entries()){
-      const start=sample(i*morphSeconds)
-      const middle=sample((i+.5)*morphSeconds)
-      const next=designs[(i+1)%designs.length]
+    const {sample,seconds,stops}=morphBatch(designs)
+    const step=seconds/(designs.length-1)
+    expect(sample(seconds)).toEqual(stops.at(-1))
+    for(const [i,d] of designs.slice(0,-1).entries()){
+      const start=sample(i*step)
+      const middle=sample((i+.5)*step)
+      const next=designs[i+1]
       expect(middle.seed).toBe(designs[0].seed)
       expect(generate(middle,true).layout.active).toHaveLength(d.parts.length)
       for(const [j,r] of d.parts.entries()){

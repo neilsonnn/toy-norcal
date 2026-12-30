@@ -15,10 +15,10 @@ export const batches=[
   {name:'Pyramids',ids:[18,46,58]},
   {name:'Gable and wing',ids:[14,52]},
 ]
-export const morphSeconds=2.1
+export const morphSeconds=1.5
 
-// Close the shape loop before the last walls fall. Age continues through
-// the final impacts and cleanup, and owns the switch to the next house.
+// The sliders span the full design run and the full lifetime independently.
+// Playback builds once, reopens the frame between designs, then tears down.
 export const batchTiming={build:1.5,age:4,clear:.5,loop:4.75}
 export const batchSeconds=batchTiming.build+batchTiming.age+batchTiming.clear
 const finished=batchTiming.build/batchSeconds
@@ -38,21 +38,105 @@ export const batchProgress=(time:number,track:Track='age')=>clamp(time/duration(
 export const batchTime=(progress:number,track:Track='age')=>clamp(progress)*duration(track)
 export const batchInk=(progress:number)=>ease(progress,0,.055)*(1-ease(progress,batchCollapse-.13,batchCollapse-.02))
 
-// Round just the turnarounds. A full cosine on every leg made the house
-// look stopped for a good part of each change of direction.
-export function throughTurn(t:number){
-  const ramp=.08
-  const x=Math.min(t,1-t)
-  const distance=(x<ramp?x*x/(2*ramp):x-ramp/2)/(1-ramp)
-  return t<.5?distance:1-distance
+export const zenith={start:.62,end:batchTiming.loop+.14}
+export const slideTime=(seconds:number)=>batchTime((seconds-zenith.start)/(batchTiming.loop-zenith.start),'loop')
+const cleanupAt=batchSeconds-batchTiming.clear
+export function playbackAge(seconds:number,shape=0,legs=1){
+  if(seconds<zenith.start)return finished*clamp(seconds/zenith.start)
+  if(seconds<=zenith.end){
+    // Each integer is a complete house. Halfway along a slide, peel back
+    // to the rafters and studs without ever losing the floor or the walls' frame.
+    const phase=shape*legs
+    const open=ease(Math.abs(phase-Math.round(phase)),.09,.48)
+    return finished*lerp(1,.61,open)
+  }
+  if(seconds<cleanupAt)return lerp(finished,batchCollapse,(seconds-zenith.end)/(cleanupAt-zenith.end))
+  return batchProgress(seconds)
+}
+
+// Scrubbing still visits every damage state, with no dead zone in the slider.
+export function playbackTime(age:number,current=0){
+  if(age<finished)return zenith.start*clamp(age/finished)
+  if(age===finished)return clamp(current,zenith.start,zenith.end)
+  if(age<batchCollapse)return lerp(zenith.end,cleanupAt,(age-finished)/(batchCollapse-finished))
+  return batchTime(age)
+}
+
+// Each pair of adjacent designs gets a complete ease, including the
+// intermediate houses in a long run. No held frames between legs.
+export const throughTurn=(t:number)=>ease(t)
+
+// The build and teardown have fixed lengths. Only the middle section
+// expands as more designs are added to a run.
+export const runDuration=(legs:number)=>zenith.start+legs*morphSeconds+batchSeconds-batchTiming.loop
+
+export class BatchPlayback {
+  shape=0
+  age=0
+  structurePlaying=true
+  agePlaying=true
+  private time:number|undefined=0
+
+  get paused(){return !this.structurePlaying&&!this.agePlaying}
+
+  start(legs:number,offset=0){
+    this.shape=0
+    if(this.agePlaying)this.age=0
+    this.time=this.agePlaying?0:undefined
+    this.advance(offset,legs)
+  }
+
+  scrub(track:'structure'|'age',value:number){
+    if(track==='structure'){this.structurePlaying=false;this.shape=clamp(value)}
+    else {this.agePlaying=false;this.age=clamp(value)}
+    this.time=undefined
+  }
+
+  // Return the excess seconds at a cut, even if the next run is longer.
+  advance(dt:number,legs:number):number|undefined{
+    if(dt<=0||this.paused)return
+    const length=legs*morphSeconds
+    if(!this.structurePlaying){
+      // Repeat the full lifetime on exactly the selected geometry.
+      this.time=undefined
+      this.age=(this.age+dt/batchSeconds)%1
+      return
+    }
+    if(!this.agePlaying){
+      this.time=undefined
+      const remaining=(1-this.shape)*length
+      if(dt+1e-9>=remaining)return Math.max(0,dt-remaining)
+      this.shape+=dt/length
+      return
+    }
+    const end=zenith.start+length
+    if(this.time===undefined){
+      // Rejoin from the selected pose. Keep a damaged house in place
+      // through cleanup. A partial build catches up to the moving frame.
+      if(this.age>finished)this.time=end+playbackTime(this.age)-batchTiming.loop
+      else {
+        const target=playbackAge(zenith.start,this.shape,legs)
+        const catchup=Math.abs(target-this.age)*zenith.start/finished
+        if(dt<catchup){this.age=lerp(this.age,target,dt/catchup);return}
+        dt-=catchup
+        this.time=zenith.start+this.shape*length
+      }
+    }
+    const before=this.time
+    this.time+=dt
+    const duration=runDuration(legs)
+    if(this.time+1e-9>=duration)return Math.max(0,this.time-duration)
+    if(before<=end)this.shape=clamp((this.time-zenith.start)/length)
+    const ageTime=this.time<end?Math.min(this.time,zenith.start):batchTiming.loop+this.time-end
+    this.age=playbackAge(ageTime,this.shape,legs)
+  }
 }
 
 // A manual skip takes the short route to an empty site. Unwind an
 // unfinished build or run the remaining life forward, easing into cleanup.
 export function leaveBatch(time:number,seconds:number){
-  if(time<batchTiming.build)return Math.max(0,time-3*seconds)
-  const rate=1.5+8.5*(1-ease(time,batchSeconds-1.6,batchSeconds-.25))
-  return Math.min(batchSeconds,time+seconds*rate)
+  if(time<zenith.start)return Math.max(0,time-3*seconds)
+  return Math.min(batchSeconds,Math.max(time,zenith.end)+seconds*2.5)
 }
 
 export function batchAt(index:number,elapsed:number,count:number){
@@ -103,10 +187,11 @@ export function morphBatch(members:Design[]){
     d.parts.some((r,j)=>!sameVolume(r,kit.parts[j])||r.hidden!==kit.parts[j].hidden))){
     throw Error('Each room needs a matching footprint, roof and number of storeys')
   }
+  const seconds=(members.length-1)*morphSeconds
   const sample=(time:number,continuous=false):Design=>{
-    const phase=Math.max(0,time)/morphSeconds
-    const i=Math.floor(phase)%members.length
-    const a=members[i],b=members[(i+1)%members.length],t=continuous?throughTurn(phase%1):ease(phase%1)
+    const phase=clamp(time/seconds)*(members.length-1)
+    const i=Math.min(Math.floor(phase),members.length-2)
+    const a=members[i],b=members[i+1],t=continuous?throughTurn(phase-i):ease(phase-i)
     const parts=kit.parts.map((original,j)=>{
       const from=a.parts[j],to=b.parts[j],r={...original}
       for(const key of dimensions)r[key]=lerp(from[key],to[key],t)
@@ -115,7 +200,7 @@ export function morphBatch(members:Design[]){
     })
     return {...kit,parts}
   }
-  return {sample,seconds:members.length*morphSeconds,stops:members.map((_,i)=>sample(i*morphSeconds))}
+  return {sample,seconds,stops:members.map((_,i)=>sample(i*seconds/(members.length-1)))}
 }
 
 export const boomStages=['walls','roof','door','windows'] as const

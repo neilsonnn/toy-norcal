@@ -4,7 +4,7 @@ import {generate} from '../src/model/generate'
 import {sharedSite} from '../src/model/sharedSite'
 import {restored} from '../src/model/lifetime'
 import {siteField} from '../src/model/siteField'
-import {pairs,makeStudy,studies,pairSeconds,batchGrove,studyOrder,favoriteCount,favoriteAt} from '../src/model/housePairs'
+import {pairs,makeStudy,studies,pairSeconds,longRuns,longStart,longGrove,batchGrove,studyOrder,favoriteCount,favoriteAt} from '../src/model/housePairs'
 import {validPath} from '../src/model/math'
 
 const site=sharedSite(library)
@@ -19,16 +19,18 @@ it('includes the opening covers and leads with the original hero buildings',()=>
   expect(new Set(studies.map(g=>g.ids[0])).size).toBe(studies.length)
 })
 
-it('preserves the primary roof on the return trip and resolves every paired house',()=>{
+it('moves in one direction, preserving the primary roof and resolving every paired house',()=>{
   for(const [i,pair] of pairs.entries()){
     const loop=makeStudy(i,house)
-    expect(loop.sample(loop.seconds)).toEqual(house(pair.ids[0]))
     const last=loop.sample(pairSeconds)
+    expect(last).toEqual(loop.stops[1])
+    expect(loop.sample(loop.seconds*1.1,true)).toEqual(last)
     expect(last.parts.length).toBe(house(pair.ids[1]).parts.length)
     for(const t of [.17,.41,.5,.66,.84,1]){
       const frame=loop.sample(t*pairSeconds)
-      const back=loop.sample((2-t)*pairSeconds)
-      expect(frame.parts[0].span).toBeCloseTo(back.parts[0].span,6)
+      const start=loop.stops[0].parts[0].span
+      const u=.5-.5*Math.cos(t*Math.PI)
+      expect(frame.parts[0].span).toBeCloseTo(start+(last.parts[0].span-start)*u,6)
       if(pair.ids[0]!==11)expect(frame.parts[0].roof).toBe(last.parts[0].roof)
       const b=generate(frame,true)
       expect(b.layout.active).toHaveLength(frame.parts.length)
@@ -39,6 +41,25 @@ it('preserves the primary roof on the return trip and resolves every paired hous
     }
   }
 },20000)
+
+it('keeps a single roof outlet when a moving stove changes walls or rooms',()=>{
+  for(const number of [7,15,34,51,52,55,56,57]){
+    const loop=study(number)
+    let previous:number[]|undefined
+    for(const t of [0,.23,.25,.28,.48,.499,.501,.53,.72,.91,1]){
+      const pose=loop.sample(loop.seconds*t,true)
+      const original=pose.parts.map(r=>r.stove)
+      const b=generate(pose,'moving')
+      expect(pose.parts.map(r=>r.stove)).toEqual(original)
+      expect(b.smoke).toHaveLength(1)
+      expect(b.solid.flues.size).toBeGreaterThan(0)
+      const f=b.layout.active[0],p=f.toLocal(b.smoke[0])
+      const uv=[p[0]/f.region.span,p[2]/f.region.depth]
+      if(previous)expect(Math.hypot(uv[0]-previous[0],uv[1]-previous[1])).toBeLessThan(.09)
+      previous=uv
+    }
+  }
+},15000)
 
 it('slides the breakfast wings into the central monitor and closes a moving door',()=>{
   const loop=study(55)
@@ -93,7 +114,11 @@ it('plays only the nine favorites in order and keeps every study selectable',()=
     expect(next.index).toBe((j+1)%favoriteCount)
     expect(next.time).toBeCloseTo(.007,8)
   }
-  expect(total).toBe(2688)
+  expect(total).toBe(900)
+  for(const [i,loop] of loops.entries()){
+    const count=studies[studyOrder[i]].ids.length
+    expect(loop.seconds).toBe((count-1)*pairSeconds)
+  }
   expect(favoriteAt(loops,5,loops[5].seconds+loops[6].seconds+.25).index).toBe(7)
 })
 
@@ -109,3 +134,38 @@ it('keeps the same four trunks clear of every favorite as the houses slide',()=>
     }
   }
 },15000)
+
+it('carries a single house kit through the longer runs and keeps every intermediate cut buildable',()=>{
+  expect(longRuns.map(r=>r.ids.length).sort()).toEqual([3,3,3,4,4,4,5,5,5])
+  const field=siteField(site.reference,site.reference,false,false,longGrove)
+  for(const [i,run] of longRuns.entries()){
+    expect(studies[studyOrder[longStart+i]]).toBe(run)
+    const pass=makeStudy(longStart+i,house)
+    expect(pass.stops).toHaveLength(run.ids.length)
+    for(const [k,id] of run.ids.entries()){
+      const at=k*pairSeconds
+      const d=pass.sample(at,true)
+      expect(d.seed).toBe(pass.stops[0].seed)
+      expect(d.parts[0].span).toBeCloseTo(house(id).parts[0].span,5)
+      expect(d.parts).toHaveLength(house(id).parts.length)
+      for(const dt of [-.0001,.0001]){
+        const q=pass.sample(at+dt,true)
+        expect(q.parts.map(r=>r.id)).toEqual(d.parts.map(r=>r.id))
+        q.parts.forEach((room,n)=>{
+          for(const key of ['x','y','z','span','depth','wall','rise'] as const)
+            expect(room[key]).toBeCloseTo(d.parts[n][key],5)
+        })
+      }
+    }
+    for(let k=0;k<=12;k++){
+      const d=pass.sample(k*pass.seconds/12,true),b=generate(d,'moving')
+      expect(b.smoke).toHaveLength(1)
+      expect(b.space.volumes.find(v=>v.key==='chimney')?.id).toBe(d.parts[0].id)
+      expect(b.layout.frames.size).toBe(d.parts.length)
+      expect(b.layout.active.every(f=>validPath(f.path,.03,.0001))).toBe(true)
+      expect(b.solid.position.every(Number.isFinite)).toBe(true)
+      expect(b.panes.position.every(Number.isFinite)).toBe(true)
+      expect(field.sample(b,site.reference.lot.stones).treeMask).toEqual([true,true,true,true])
+    }
+  }
+},20000)

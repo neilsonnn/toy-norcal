@@ -21,10 +21,17 @@ import { roofAt } from './profile'
 export function generate(recipe:Design,timelapse:boolean|'moving'=false,adaptive=false,stage?:BoomStage) {
   const finished=!stage||stage==='windows',roofed=stage!=='walls'
   const hero=studyFor(recipe)
+  const moving=timelapse==='moving'
   const layout=resolve(recipe)
+  // Keep one stack on the persistent room throughout a morph. A wing can
+  // grow larger than the core or slide away, taking its stove with it.
+  if(moving)for(const [i,f] of layout.active.entries()){
+    const stove=i===0
+    if(f.region.stove!==stove)f.region={...f.region,stove}
+  }
   const out=output()
   out.solid.adaptive=adaptive
-  if(timelapse==='moving'){
+  if(moving){
     out.solid.repairSites=[]
     out.solid.roofKeys=new Map()
   }
@@ -43,7 +50,7 @@ export function generate(recipe:Design,timelapse:boolean|'moving'=false,adaptive
   for(const {c,door} of rooms){
     floors(c)
     raiseWalls(c,door)
-    if(roofed&&!hero?.roof?.(c))raiseRoof(c)
+    if(roofed&&!hero?.roof?.(c))raiseRoof(c,moving)
     if(finished||stage==='door')porch(c,door)
   }
   const seams=roofed?joinRoofs(rooms):[]
@@ -61,7 +68,7 @@ export function generate(recipe:Design,timelapse:boolean|'moving'=false,adaptive
     hero.finish(c)
     c.detailPose=undefined
   }
-  const interior=timelapse&&finished?furnish(rooms.map(r=>r.c)):undefined
+  const interior=timelapse&&finished?furnish(rooms.map(r=>r.c),moving):undefined
   if(timelapse&&finished)installRoofCanvas(out)
   out.solid.finish()
   out.panes.finish()

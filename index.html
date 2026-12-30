@@ -116,10 +116,13 @@
     </div>
   </nav>
   <div id="assemblyControls">
-    <button type="button" id="assemblyPlay" aria-label="Pause assembly" aria-keyshortcuts="Space" aria-pressed="true"></button>
-    <div id="assemblySliders">
+    <div>
+      <button type="button" id="assemblyPlay" aria-label="Pause assembly" aria-controls="assemblyTime" aria-pressed="true"></button>
       <label><span id="structureName" hidden>Structure</span><input type="range" min="0" step="any" value="0" id="assemblyTime" aria-label="Assembly time in seconds"></label>
-      <label id="ageControl" hidden><span>Age</span><input type="range" min="0" max="1" step="any" value="0" id="batchAge" aria-label="Age"></label>
+    </div>
+    <div id="ageControl" hidden>
+      <button type="button" id="agePlay" aria-label="Pause age" aria-controls="batchAge" aria-pressed="true"></button>
+      <label><span>Age</span><input type="range" min="0" max="1" step="any" value="0" id="batchAge" aria-label="Age"></label>
     </div>
   </div>
   <footer>

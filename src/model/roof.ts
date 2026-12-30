@@ -38,6 +38,7 @@ function cap(c:Carpenter,base:P[],outside:P[]){
     }
   }
   if(fold) c.tube(settle(c,lift(center,-0.161)),settle(c,lift(center,0.133)),0.201,iron,8,0.09)
+  return {ring,peak}
 }
 function pitched(c:Carpenter,path:P[]) {
   const r=c.r,{k,axis,profile,one,panels}=slopes(r,path)
@@ -84,14 +85,22 @@ function pitched(c:Carpenter,path:P[]) {
     }
   }
 }
-function flue(c:Carpenter) {
+function flueBase(c:Carpenter,moving:boolean,radial?:ReturnType<typeof cap>):P {
   const r=c.r
+  if(moving&&radial){
+    // Follow one rear facet as the peak shifts. Stay below the roof lantern.
+    const {ring,peak}=radial
+    const i=Math.floor(ring.length/2),a=ring[i],b=next(ring,i)
+    return settle(c,mix(mix(peak(a),peak(b),.5),mix(a,b,.5),.56))
+  }
   // Keep the flue near the end wall, clear of the roof-light strip.
-  const p:P=r.skylights>0
+  const seat=moving&&r.movingFlue
+  const p:P=seat?[r.span*seat[0],0,r.depth*seat[1]]:r.skylights>0
     ? axisOf(r)===0?[-r.span*0.119,0,-r.depth*0.391]:[-r.span*0.392,0,-r.depth*0.109]
     : [-r.span*0.21,0,-r.depth*0.17]
-  const rad=['hip','pyramid','folded'].includes(r.roof)
-  const base=settle(c,at(p,rad?wallHeight(r)+r.rise*0.61:roofAt(r,p)))
+  return settle(c,at(p,radial?wallHeight(r)+r.rise*0.61:roofAt(r,p)))
+}
+export function placeFlue(c:Carpenter,base:P){
   if(!c.space.chimney(c.frame,base,1.24))return
   c.vent=base
   const high=lift(base,1.086)
@@ -104,15 +113,15 @@ function flue(c:Carpenter) {
   })
   c.out.smoke.push(c.world(lift(high,0.08)))
 }
-export function raiseRoof(c:Carpenter) {
+export function raiseRoof(c:Carpenter,moving=false) {
   const r=c.r
   if(r.roof==='none') return
   c.stage='Roof'
   const top=crown(r),rim=runoff(top,r.eave)
   if(r.roof==='dome') dome(c,top)
   else {
-    if(['hip','pyramid','folded'].includes(r.roof))cap(c,top,rim)
-    else pitched(c,rim)
-    if(r.stove)flue(c)
+    const radial=['hip','pyramid','folded'].includes(r.roof)?cap(c,top,rim):undefined
+    if(!radial)pitched(c,rim)
+    if(r.stove)placeFlue(c,flueBase(c,moving,radial))
   }
 }
