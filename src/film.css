@@ -140,7 +140,7 @@ canvas.definitions {position:absolute;pointer-events:none;z-index:1}
 #coverFormat span {flex:1}
 #coverFormat button {min-height:36px}
 #coverFormat button[aria-pressed=true] {text-decoration:underline;text-underline-offset:4px}
-:root:not(.cover) #coverFormat,.stacked #coverFormat {display:none}
+:root:not(.cover) :is(#coverFormat,.cover-foliage),.stacked #coverFormat {display:none}
 .cover.book body {background:#181716}
 .cover.book:not(.square) body.cover-index {
   --top-gap:max(env(safe-area-inset-top),clamp(12px,2dvh,22px));

@@ -1,7 +1,33 @@
 import {expect,it} from 'vitest'
-import {BoxGeometry,Group,InstancedMesh,Matrix4,Texture,Vector3} from 'three/webgpu'
-import {uniform} from 'three/tsl'
+import {BoxGeometry,Group,InstancedMesh,Matrix4,Mesh,MeshStandardNodeMaterial,Texture,Vector3} from 'three/webgpu'
+import {float,positionLocal,uniform} from 'three/tsl'
 import {installers} from '../src/view/meshes'
+
+it('switches the visible vegetation fade independently of reflected trees and stones',()=>{
+  const parts=new Map(['fern','grass','tuft','pebble'].map(k=>[k,new BoxGeometry()]))
+  const tree={name:'Pine_B_XL1',family:'Trees' as const,geometry:new BoxGeometry()}
+  const reflected=new MeshStandardNodeMaterial({fog:false})
+  reflected.positionNode=positionLocal
+  const grove=()=>new Group().add(new Mesh(tree.geometry.clone(),reflected))
+  const kit=installers([tree],new Map(),{parts,grass:new Texture(),fern:new Texture(),dispose(){}},grove,uniform(0),undefined,()=>float(0))
+  const yard=kit.plant({
+    trees:[{x:0,z:0,yaw:0,scale:1,name:tree.name}],
+    plants:(['fern','grass','tuft'] as const).map(name=>({name,x:0,y:0,z:0,size:1,yaw:0})),
+    stones:[{type:'pebble',id:'',p:[1,0,-4],size:[1,1,1],yaw:0}]
+  })
+  for(const enabled of [true,false,true]){
+    yard.fadeVegetation(enabled)
+    expect((yard.trees.children[0] as Mesh).material).toMatchObject({fog:enabled})
+    for(const name of ['fern','grass','tuft','pebble']){
+      expect((yard.group.getObjectByName(name) as Mesh).material).toMatchObject({fog:enabled&&name!=='pebble'})
+    }
+    expect(reflected.fog).toBe(false)
+  }
+  yard.dispose()
+  kit.dispose()
+  reflected.dispose()
+  tree.geometry.dispose()
+})
 
 it('keeps plant, rock and stump origins on the moving ground through slope reversals and new cuts',()=>{
   const parts=new Map(['fern','grass','tuft','pebble'].map(k=>[k,new BoxGeometry()]))

@@ -96,7 +96,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   scene.fogNode=fog(paperColor.mul(paperWeight.div(fade.max(.00001))),fade)
   const primary=!rig||canvas===rig.primary
   const camera=rig?.camera??new OrthographicCamera(-1,1,1,-1,0.08,500)
-  let cover=false,textVisible=true,wireframe=false,clay=false
+  let cover=false,coverFoliage=1,textVisible=true,wireframe=false,clay=false
   let format='wide'
   let breakdown:ReturnType<typeof makeBreakdown>|undefined
   let indirect:ReturnType<typeof makeGI>|undefined,lightMode:LightingMode='ao'
@@ -515,6 +515,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       const scraps=timber&&boards(timber,looseMaterial)
       if(scraps&&timber)setFinish(scraps.geometry,timber)
       yard=installer.plant(garden,visible,plantMask,scraps)
+      yard.fadeVegetation(!cover)
       yard.trees.visible=showTrees
       yard.group.visible=green
       scene.add(yard.group)
@@ -800,7 +801,11 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       clay=studio
       tintFill()
       const wasBook=bookView()
-      cover=print
+      if(cover!==print){
+        cover=print
+        yard?.fadeVegetation(!cover)
+        palette.foliageExposure.value=cover?coverFoliage:1
+      }
       glassTransmission.value=print?.72:.36
       woodLift.value=print?1.75:0
       simulationSpeed=settings.simulationSpeed
@@ -847,6 +852,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       else resize()
     },
     foliageExposure(value:number){
+      coverFoliage=value
+      if(!cover)return
       palette.foliageExposure.value=value
       lastProbe=-Infinity
       draw()

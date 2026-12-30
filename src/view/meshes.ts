@@ -131,7 +131,8 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
     const group=new Group().add(soil,trees)
     if(scraps)soil.add(scraps)
     const plants=undergrowth(soil,initial.plants,assets,time,palette)
-    const cover=soil.children.filter((o):o is InstancedMesh=>o instanceof InstancedMesh)
+    const cover=soil.children.filter((o):o is InstancedMesh<BufferGeometry,MeshStandardNodeMaterial>=>o instanceof InstancedMesh)
+    const vegetation=cover.map(mesh=>mesh.material)
     // Translate entire trunks by their root height, preserving upright
     // crowns in the wind. The reflected grove keeps its own materials.
     const rootLift=terrainAt&&vec3(0,terrainAt(attribute('treeBase','vec4').xz),0)
@@ -140,11 +141,10 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
       const g=mesh.geometry
       if(rootLift){
         mesh.material=mesh.material.clone()
-        // NodeMaterial.clone() resets fog, which would re-enable the cabin fade.
-        mesh.material.fog=false
         mesh.material.positionNode=mesh.material.positionNode!.add(rootLift)
         mesh.frustumCulled=false
       }
+      vegetation.push(mesh.material)
       const pine=i===0&&initial.trees.some(t=>t.name.startsWith('Pine'))
       const position=g.getAttribute('position'),pivot=g.getAttribute('treeBase')
       const initialPosition=position.array.slice()
@@ -238,7 +238,16 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
     }
     if(visible)for(const move of foliage)move(initial,visible)
     if(coverVisible)for(const move of ground)move(initial,coverVisible)
-    return {group,trees,grade,update,dispose(){
+    // The scene's height gradient uses Three's fog channel. Only the visible
+    // trees and ground plants participate, leaving the reflection grove alone.
+    function fadeVegetation(enabled:boolean){
+      for(const material of vegetation){
+        if(material.fog===enabled)continue
+        material.fog=enabled
+        material.needsUpdate=true
+      }
+    }
+    return {group,trees,grade,update,fadeVegetation,dispose(){
       remains?.dispose()
       scraps?.geometry.dispose()
       rocks.dispose()

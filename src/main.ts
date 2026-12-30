@@ -375,6 +375,7 @@ async function start(){
   show(current)
   if(coverScenes&&rig){
     const label=document.createElement('label')
+    label.className='cover-foliage'
     label.innerHTML='Foliage <input type="range" aria-label="Foliage brightness" min="0" max="100" step="1"><output></output>'
     treeButton.after(label)
     const foliage=label.querySelector('input')!
