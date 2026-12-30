@@ -1,4 +1,9 @@
 {
+  "frame": {
+    "position": [54.256011, 23.499098, 112.849502],
+    "target": [-0.254589, 3.003688, -0.011176],
+    "width": 6.943641
+  },
   "paper": {
     "background": "#907b65",
     "simulationSpeed": 2,

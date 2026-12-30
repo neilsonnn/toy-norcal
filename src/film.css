@@ -132,9 +132,14 @@ canvas.definitions {position:absolute;pointer-events:none;z-index:1}
 #coverFormat button[aria-pressed=true] {text-decoration:underline;text-underline-offset:4px}
 :root:not(.cover) #coverFormat,.stacked #coverFormat {display:none}
 .cover.book body {background:#181716}
+.cover.book:not(.square) body.cover-index {
+  --top-gap:max(env(safe-area-inset-top),clamp(12px,2dvh,22px));
+  box-sizing:border-box;
+  padding-top:var(--top-gap);
+}
 .cover.book main {
   place-self:center;
-  width:min(100vw,calc((100dvh - 56px - env(safe-area-inset-bottom)) * 386 / 518));
+  width:min(100vw,calc((100dvh - 56px - env(safe-area-inset-bottom) - var(--top-gap,0px)) * 386 / 518));
   aspect-ratio:386 / 518;
   min-height:0;
   background:var(--paper);

@@ -23,6 +23,13 @@ const hold=document.querySelector<HTMLButtonElement>('#hold')!
 const query=new URLSearchParams(location.search)
 const layout=query.get('layout')??'book'
 const hero=layout==='hero'
+// The public book shares the film's artwork but keeps manual house navigation.
+const book=layout==='book'&&query.get('rows')!=='3'
+const coverScenes=book||hero
+if(book){
+  document.body.classList.add('cover-index')
+  orbit.remove()
+}
 if(hero){
   document.title='Handmade Utopia — Cover framing'
   document.body.classList.add('hero')
@@ -69,7 +76,7 @@ const canvases=Array.from({length:rows},(_,row)=>{
 })
 if(rows>1&&(!sameHouse||study))document.body.classList.add('stacked')
 const initial=Number(query.get('design'))-1
-const order=hero?coverOrder:study?filmOrder.slice(0,10):columnVariant==='clean'?filmOrder.slice(0,cleanCabins):filmOrder
+const order=coverScenes?coverOrder:study?filmOrder.slice(0,10):columnVariant==='clean'?filmOrder.slice(0,cleanCabins):filmOrder
 let current=Math.max(0,order.indexOf(initial))
 const controller=new AbortController()
 const program=order.map(id=>library[id])
@@ -87,7 +94,7 @@ const reel=program.map(doc=>{
   const stops=phases?housePhases(plan):undefined
   // Use the original planting seed, species and tree count in the centered lot.
   // Revisiting a cover gives the same grove, independent of playback order.
-  const coverSite=hero?{
+  const coverSite=coverScenes?{
     ...site,
     // Only the ground dressing changes. Keep the tree plan and camera independent.
     reference:{...site.reference,seed:hash(doc.seed,'cover ground/'+doc.name)},
@@ -211,7 +218,7 @@ const switchLayout=document.querySelector<HTMLAnchorElement>('#switchLayout')!
 switchLayout.href=film?'?layout=book':'?layout=film'
 switchLayout.textContent=film?'Book cover ↗':'Autoplay film ↗'
 const recenter=document.querySelector<HTMLButtonElement>('#recenter')!
-recenter.hidden=!hero
+recenter.hidden=!coverScenes
 recenter.addEventListener('click',()=>engines[0]?.recenter(),{signal})
 document.querySelector('#resetCamera')!.addEventListener('click',()=>{
   orbiting=false
@@ -219,12 +226,13 @@ document.querySelector('#resetCamera')!.addEventListener('click',()=>{
   engines.forEach(engine=>engine.fit())
 },{signal})
 const formatButtons=document.querySelectorAll<HTMLButtonElement>('#coverFormat [data-format]')
-let format=hero?'hero':rows===1&&(layout==='book'||layout==='square')?layout:'wide'
+let format=coverScenes?'book':rows===1&&layout==='square'?'square':'wide'
 function updateFormat(){
   document.documentElement.classList.toggle('book',format!=='wide')
   document.documentElement.classList.toggle('square',format==='square')
   for(const button of formatButtons)button.setAttribute('aria-pressed',String(button.dataset.format===format))
-  engines.forEach(engine=>engine.coverFormat(grid?'square':format))
+  const artwork=coverScenes&&format==='book'?'hero':format
+  engines.forEach(engine=>engine.coverFormat(grid?'square':artwork))
 }
 for(const button of formatButtons)button.addEventListener('click',()=>{
   format=button.dataset.format!
@@ -285,11 +293,11 @@ next.addEventListener('click',()=>step(1),{signal})
 document.addEventListener('visibilitychange',()=>{last=0},{signal})
 window.addEventListener('keydown',e=>{
   if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target instanceof HTMLInputElement)return
-  if(hero&&e.code==='KeyR'){
+  if(coverScenes&&e.code==='KeyR'){
     if(!e.repeat)recenter.click()
     return
   }
-  if(hero&&e.code==='Space'&&!(e.target instanceof HTMLButtonElement)){
+  if(coverScenes&&e.code==='Space'&&!(e.target instanceof HTMLButtonElement)){
     e.preventDefault()
     if(!e.repeat)hold.click()
     return
@@ -358,7 +366,7 @@ async function start(){
   if(grid)gridLettering=(await import('./view/masthead')).gridLettering
   // The third panel is projected directly from the color view's building and camera.
   const panel=study?canvases[2]:undefined
-  const rig=sameHouse||column||hero?gridCamera(canvases[0],study ? .94 : columnVariant==='clean' ? .93 : 1,panel):undefined
+  const rig=sameHouse||column||coverScenes?gridCamera(canvases[0],study ? .94 : columnVariant==='clean' ? .93 : 1,panel):undefined
   const scenes=canvases.filter(canvas=>canvas!==panel)
   engines=await Promise.all(scenes.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,phases?'phase':comparison?views[i]:undefined,rig)))
   updateOrbit()
@@ -369,7 +377,7 @@ async function start(){
   updatePalette()
   updateLight()
   show(current)
-  if(hero&&rig){
+  if(coverScenes&&rig){
     const label=document.createElement('label')
     label.innerHTML='Foliage <input type="range" aria-label="Foliage brightness" min="0" max="100" step="1"><output></output>'
     treeButton.after(label)
@@ -386,8 +394,11 @@ async function start(){
       history.replaceState(history.state,'',url)
     },{signal})
     updateFoliage()
-    const {frameCover}=await import('./view/coverFrame')
-    frameCover(rig,signal,engines[0].recenter)
+    // Only the framing tool restores edits from local storage and the URL.
+    if(hero){
+      const {frameCover}=await import('./view/coverFrame')
+      frameCover(rig,signal,engines[0].recenter)
+    }
   }
   status.hidden=true
   frame=requestAnimationFrame(tick)

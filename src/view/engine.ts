@@ -4,6 +4,7 @@ import {
 } from 'three/webgpu'
 import {attribute,float,fog,mix,positionLocal,positionWorld,uniform,vec3} from 'three/tsl'
 import type {Paper} from './paper'
+import coverPreset from './cover.json'
 import {terrainPose,rollingGrade,type TerrainSettings} from '../model/terrain'
 import {adaptiveStairs} from './stairs'
 import {makePalette} from '../autoroad/palette'
@@ -229,6 +230,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       // A fixed gate keeps the portrait camera still through each handoff.
       // Give all three phases the same tighter framing, with room at the sides.
       baseZoom=phaseView?Math.min(fitWidth*.94,Math.min(h/framingData.width*.845,fitHeight*.98)*1.35*1.14):
+        cover&&format==='hero'?w/coverPreset.frame.width:
         bookView()?Math.min(w/10.4,h/11.5):
         common ? Math.min(fitWidth*.845,fitHeight*.98)*1.35 : Math.min(fitWidth,fitHeight)*.929
       if(rig)baseZoom*=rig.frameScale
@@ -241,22 +243,26 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   }
   const observer=new ResizeObserver(resize)
   observer.observe(canvas)
-  function fit(az:number=bookView()?12:views.Isometric[0],el:number=bookView()?7:views.Isometric[1]) {
+  function fit(az?:number,el?:number) {
     if(!primary)return
+    const coverFrame=cover&&format==='hero'
+    const restore=coverFrame&&az===undefined&&el===undefined
+    az??=bookView()?12:views.Isometric[0]
+    el??=bookView()?7:views.Isometric[1]
     if(motion){motion.view(az,el);return}
     if(!b)return
     adjusting=true
     userView=false
     // Keep the same centre and zoom when orbit is switched on mid-film.
     const box=framing(b,green&&!bookView()&&!comparison?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,!!common||orbitRate!==0)
-    // Frame the typical roof and floor together, keeping one pivot for all
-    // covers. The tallest outliers in the shared bounds pull the aim too high.
-    if(format==='hero')box.target.set(0,2.1,0)
+    // The wider film crop is expressed in world units and survives any resize.
+    if(coverFrame)box.target.fromArray(coverPreset.frame.target)
     framingData=box
     controls.enableDamping=false
     controls.update()
     controls.target.copy(box.target)
-    camera.position.copy(box.from).multiplyScalar(127).add(box.target)
+    if(restore)camera.position.fromArray(coverPreset.frame.position)
+    else camera.position.copy(box.from).multiplyScalar(127).add(box.target)
     if(rig?.study){
       // Leave room above the tallest pine without drifting between cuts.
       camera.position.y+=.7
