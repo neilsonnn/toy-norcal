@@ -321,7 +321,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(site?.fixedTrees!==common?.fixedTrees)field=undefined
     common=site
     // A pinch changes framing around the clearing, keeping its centre fixed.
-    controls.enablePan=controls.zoomToCursor=!site||format==='hero'
+    controls.zoomToCursor=!site||format==='hero'
+    controls.enablePan=controls.zoomToCursor||!!rig?.study
     cabin=site&&!reset?cabin+1:0
     terrainTime=cabin
     if(site)reference=site.reference

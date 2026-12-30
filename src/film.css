@@ -25,6 +25,8 @@ main {position:relative}
 .column main {width:min(100vw,56.25dvh);aspect-ratio:9/16;place-self:center;min-height:0}
 /* Stack transparent layers in paint order. The camera positions each house. */
 .study main {display:block;min-height:0}
+.study.column {background:#090909}
+.study.column main {background:var(--paper)}
 .study main > canvas[data-view] {position:absolute;inset:0}
 /* Bring the transparent margins together without cropping the shadows or smoke. */
 .tight-rows main > canvas:first-of-type {position:relative;top:14%}

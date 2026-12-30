@@ -38,7 +38,7 @@ const study=layout==='study'
 const variant=column?query.get('variant'):null
 const columnVariant=variant==='outline'?'clean':variant==='clean'||variant==='sparse'||variant==='zenith'?variant:'overlay'
 const cabins=columnVariant==='clean'||columnVariant==='zenith'
-if(column)document.body.classList.add('column')
+if(column||(study&&query.get('crop')==='1'))document.body.classList.add('column')
 if(study)document.body.classList.add('study')
 const phases=layout==='phases'||(layout==='grid'&&query.get('phases')==='1')
 const phaseColumn=[
@@ -225,7 +225,7 @@ sceneViews.addEventListener('beforetoggle',event=>{
   }
 },{signal})
 const recenter=document.querySelector<HTMLButtonElement>('#recenter')!
-recenter.hidden=!coverScenes
+recenter.hidden=!coverScenes&&!study
 recenter.addEventListener('click',()=>engines[0]?.recenter(),{signal})
 document.querySelector('#resetCamera')!.addEventListener('click',()=>{
   engines.forEach(engine=>engine.fit())
@@ -297,7 +297,7 @@ next.addEventListener('click',()=>step(1),{signal})
 document.addEventListener('visibilitychange',()=>{last=0},{signal})
 window.addEventListener('keydown',e=>{
   if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target instanceof HTMLInputElement||sceneViews.matches(':popover-open'))return
-  if(coverScenes&&e.code==='KeyR'){
+  if((coverScenes||study)&&e.code==='KeyR'){
     if(!e.repeat)recenter.click()
     return
   }
@@ -396,11 +396,10 @@ async function start(){
       history.replaceState(history.state,'',url)
     },{signal})
     updateFoliage()
-    // Only the framing tool restores edits from local storage and the URL.
-    if(hero){
-      const {frameCover}=await import('./view/coverFrame')
-      frameCover(rig,signal,engines[0].recenter)
-    }
+  }
+  if((hero||study)&&rig){
+    const {frameView}=await import('./view/coverFrame')
+    frameView(rig,signal,engines[0].recenter)
   }
   status.hidden=true
   frame=requestAnimationFrame(tick)
