@@ -1,12 +1,12 @@
 import {movingFlight} from '../foundation'
 import { lot, section, type Design } from '../recipe'
-import { type Carpenter, type Surface, wood, trim, shadowWood, silver, iron, light } from '../joinery'
+import { type Carpenter, type Surface, wood, trim, silver, iron, light } from '../joinery'
 import { type P, axisX, axisZ, up, add, lift, mix, lerp, scale } from '../math'
 import { roofAt } from '../profile'
 
 export const tower:Design={
   version:1,seed:6153,name:'The last stripe',family:'Lookouts',sources:['2438','2433','2432'],
-  note:'The weaver propped up one edge of the roof with a forked alder. A striped blanket dries beneath it on a hazel rod.',
+  note:'The weaver propped up one edge of the roof with a forked alder.',
   lot:{...lot,grade:6,aspect:167,trees:3,stones:3,ferns:6},
   parts:[section('a','Cabin',{
     name:'Weaving room',span:3.16,depth:2.43,turn:85,pitch:7.4,roll:-3.8,y:1.08,
@@ -145,26 +145,6 @@ function shelf(c:Carpenter){
     const pole=y+.125
     c.tube([a-.15,pole,z],[b+.152,pole,z],.044,trim,7,.035)
     for(const u of [a,b])c.tube([u-.039,pole,z],[u+.039,pole,z],.054,iron,8)
-    // The wool rolls over the pole. The free edge hangs a little longer
-    // at one corner, and the knotted fringe follows the same creases.
-    const fold=(u:number,t:number):P=>{
-      const wave=Math.sin(16*u+1.6*t)+.46*Math.sin(29*u-1.1*t)
-      return [lerp(a+.103,b-.109,u)+.049*t,pole+.055-t*(1.41+.18*u+.039*wave),
-        z+.063+.208*t+.054*wave*t]
-    }
-    // Keep the pale wool below the shader's redwood tint threshold.
-    const wool:Surface=[.89,0,.74]
-    const rows=[0,.069,.107,.67,.698,.731,.84,.884,.912,1]
-    for(let i=0;i<15;i++){
-      const u=i/15,v=(i+1)/15
-      c.slab([fold(u,0),fold(v,0),[fold(v,0)[0],pole+.05,z-.06],[fold(u,0)[0],pole+.05,z-.06]],[0,.024,0],wool)
-      for(let j=1;j<rows.length;j++){
-        const lo=rows[j-1],hi=rows[j]
-        c.slab([fold(u,lo),fold(v,lo),fold(v,hi),fold(u,hi)],[0,0,.019],j%2?wool:shadowWood)
-      }
-      const hem=fold((u+v)/2,1)
-      c.tube(hem,add(hem,[.016,-.119+c.hand(.036),.018]),.019,wool,5,.012)
-    }
   })
 }
 
@@ -257,7 +237,7 @@ function rainHood(c:Carpenter){
 }
 
 // Everything over the drying rack was added later. The short ends of
-// the boards meet the old fascia, with the long ones over the blanket.
+// the boards meet the old fascia, with the long ones over the rail.
 // A peeled fork sits on the joist just outside the rod's iron ferrule.
 function kickUp(c:Carpenter){
   c.stream('forked alder')
