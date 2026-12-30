@@ -43,10 +43,14 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
   const requested=query.get('paper')
   let selected:keyof typeof papers=requested==='cover'||requested==='white'||requested==='dark'||requested==='gray'?requested:query.get('dark')==='1'?'dark':'gray'
   const options=panel.querySelectorAll<HTMLButtonElement>('button[data-paper]')
-  // The study needs more fill on Charcoal, including when reselecting the swatch.
+  // Study inherits its playback settings from Cover, even on Charcoal.
   const study=query.get('layout')==='study'
-  const presets=study?{...papers,dark:{...papers.dark,fill:75}}:papers
-  const current:Paper=selected==='cover'||study?{...papers.cover,...presets[selected]}:{
+  const presets=study?{
+    ...papers,
+    cover:{...papers.cover,simulationSpeed:1.25},
+    dark:{...papers.dark,fill:75},
+  }:papers
+  const current:Paper=selected==='cover'||study?{...presets.cover,...presets[selected]}:{
     simulationSpeed:1.5,shadows:80,fade:true,
     bottomY:-1,bottomOpacity:100,topY:2.8,topOpacity:0,
     terrain:true,speed:0,intensity:0,
