@@ -14,7 +14,14 @@
     <p role="status">Loading…</p>
   </main>
   <section id="paper" popover aria-label="Settings">
+    <select hidden id="batchPicker" aria-label="Choose a house pairing"></select>
     <label class="global-speed">Global speed <input name="simulationSpeed" aria-label="Global speed" type="range" min="0" max="4" step="0.05" value="1.5"><output></output></label>
+    <div id="assemblyMode" class="options" role="group" aria-label="Assembly playback">
+      <button type="button" data-cut="houses">Houses</button>
+      <button type="button" data-cut="rooms">Rooms</button>
+      <button type="button" data-cut="off">Motion</button>
+    </div>
+    <button type="button" id="assemblyCycle" aria-pressed="false">Construction &amp; destruction <span>Off</span></button>
     <div class="options"><button type="button" id="recenter" hidden>Recenter</button><button type="button" id="resetCamera">Reset camera</button></div>
     <div id="coverFormat" role="group" aria-label="Cover format">
       <span>Cover</span>
@@ -28,7 +35,6 @@
     <button type="button" id="wireframe" aria-pressed="false">Wireframe <span>Off</span></button>
     <button type="button" id="clay" aria-pressed="false">Clay View <span>Off</span></button>
     <button type="button" id="definitions" aria-pressed="true">Building volumes <span>On</span></button>
-    <button type="button" id="intersections" aria-pressed="true">Roof intersections <span>On</span></button>
     <div class="swatches" role="group" aria-label="Paper presets">
       <button type="button" data-paper="white">White</button>
       <button type="button" data-paper="gray">Gray</button>
@@ -76,22 +82,29 @@
     </div>
   </section>
   <nav id="sceneViews" popover aria-label="Scene views">
-    <a href="?layout=book" data-house>Book cover</a>
-    <div role="group" aria-labelledby="filmsLabel">
-      <span id="filmsLabel">Films</span>
-      <a href="?layout=hero">58 covers</a>
-      <a href="?layout=column&amp;variant=clean">24 cabins</a>
-      <a href="?layout=column&amp;variant=zenith">24 cabins · Zenith</a>
+    <section role="group" aria-label="Hero scenes">
+      <a href="?layout=square&amp;design=53">Square cover · 58</a>
+      <a href="?layout=column&amp;variant=cover">24 cabins · Cover</a>
+      <a href="?layout=column&amp;variant=color&amp;paper=dark" aria-label="24 cabins in color on charcoal">24 cabins · Color</a>
+      <a href="?layout=assembly&amp;view=clay&amp;wireframe=1&amp;volumes=1&amp;cycle=1">Volume assembly · Clay</a>
+      <a href="?layout=batches">Batches</a>
       <a href="?layout=study&amp;panels=2">Two views</a>
       <a href="?layout=study">Three views</a>
+    </section>
+    <div role="group" aria-labelledby="filmsLabel">
+      <span id="filmsLabel">Films</span>
+      <a href="?layout=column&amp;variant=clean">24 cabins</a>
+      <a href="?layout=column&amp;variant=color&amp;finished=1">24 cabins · Finished</a>
+      <a href="?layout=column&amp;variant=color&amp;finished=1&amp;rows=1">Finished · Solo</a>
+      <a href="?layout=column&amp;variant=zenith">24 cabins · Zenith</a>
+      <a href="?layout=assembly">Volume assembly</a>
+      <a href="?layout=boom">Boom</a>
       <a href="?layout=film">Autoplay film</a>
     </div>
     <div role="group" aria-labelledby="viewsLabel">
       <span id="viewsLabel">Views</span>
       <a href="?layout=grid" data-house>Four views</a>
       <a href="?layout=grid&amp;phases=1" data-house>Three phases</a>
-      <a href="?layout=square" data-house>Square cover</a>
-      <a href="?layout=wide" data-house>Wide cover</a>
       <a href="?layout=wide&amp;view=clay&amp;volumes=0" data-house>Clay</a>
       <a href="?layout=wide&amp;view=breakdown" data-house>Wireframe &amp; volumes</a>
     </div>
@@ -102,6 +115,13 @@
       <a href="?layout=column&amp;variant=sparse">Plans first</a>
     </div>
   </nav>
+  <div id="assemblyControls">
+    <button type="button" id="assemblyPlay" aria-label="Pause assembly" aria-keyshortcuts="Space" aria-pressed="true"></button>
+    <div id="assemblySliders">
+      <label><span id="structureName" hidden>Structure</span><input type="range" min="0" step="any" value="0" id="assemblyTime" aria-label="Assembly time in seconds"></label>
+      <label id="ageControl" hidden><span>Age</span><input type="range" min="0" max="1" step="any" value="0" id="batchAge" aria-label="Age"></label>
+    </div>
+  </div>
   <footer>
     <button id="sceneList" type="button" popovertarget="sceneViews" aria-label="Scene list">
       <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">

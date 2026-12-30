@@ -2,7 +2,7 @@ import {
   AdditiveBlending, Color, Mesh, PerspectiveCamera, PostProcessing, RedFormat, UnsignedByteType, Vector2,
   type Material, type Node, type OrthographicCamera, type Scene, type TextureNode, type WebGPURenderer,
 } from 'three/webgpu'
-import { diffuseColor, float, Fn, mix, mrt, normalView, output, pass, sample, uniform, viewportSize, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { diffuseColor, float, Fn, mix, mrt, normalView, output, pass, renderOutput, sample, uniform, viewportSize, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { ao } from 'three/addons/tsl/display/GTAONode.js'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 
@@ -102,7 +102,13 @@ export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCa
   // grain fixed in screen space, including while the camera is turning.
   const accent=uniform(new Color(0xf0aa62))
   const stock=lettering?mix(paper,accent,lettering.sample(center).r):paper
+  const clearPaper=scene.background===null
+  const coverAlpha=beautyAt.a.saturate()
+  const uncovered=coverAlpha.oneMinus()
   const print=(rgb:Node)=>{
+    // The book already has paper behind the geometry. For overlapping
+    // canvases, put it under shadows and glass before applying the ink curve.
+    if(clearPaper)rgb=rgb.add(paper.mul(uncovered))
     const pixel=center.mul(viewportSize).floor()
     const grain=pixel.dot(vec2(.06711056,.00583715)).fract().mul(52.982).fract().sub(.5)
     const value=rgb.dot(vec3(.2126,.7152,.0722))
@@ -110,7 +116,16 @@ export function makeGI(renderer:WebGPURenderer,scene:Scene,camera:OrthographicCa
     const ink=vec3(.013,.011,.012)
     const paperTone=mix(ink,stock,tone).mul(grain.mul(.085).add(1))
     const fire=rgb.r.sub(rgb.g).smoothstep(.13,.65)
-    return outputFor(mix(paperTone,accent,fire))
+    const inked=mix(paperTone,accent,fire)
+    if(!clearPaper)return outputFor(inked)
+    // The browser composites premultiplied display colors. Subtract the
+    // portion supplied by the page, leaving zero RGB in empty pixels.
+    const color=renderOutput(vec4(inked,1)).rgb
+    const sheet=renderOutput(vec4(paper,1)).rgb
+    const rgbOut=color.sub(sheet.mul(uncovered)).max(0).min(coverAlpha)
+    const overlay=new PostProcessing(renderer,vec4(rgbOut,coverAlpha))
+    overlay.outputColorTransform=false
+    return overlay
   }
   const printed={ao:print(ambient),gi:print(shaded),off:print(beautyAt.rgb)}
   const keyed=new WeakSet<Material>()

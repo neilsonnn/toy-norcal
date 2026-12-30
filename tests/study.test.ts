@@ -1,14 +1,35 @@
 import {expect,it,vi} from 'vitest'
-import {OrthographicCamera,Vector3} from 'three/webgpu'
+import {Matrix4,OrthographicCamera,Vector3} from 'three/webgpu'
 import {studyCameras,studyFrame,studyOrbit} from '../src/view/study'
 import {generate} from '../src/model/generate'
 import {library,coverOrder} from '../src/model/library'
 import {sharedSite} from '../src/model/sharedSite'
 import {restored} from '../src/model/lifetime'
-import {rad} from '../src/model/math'
-import {drawVolumes} from '../src/view/volumes'
+import {rad,type P} from '../src/model/math'
+import {drawVolumes,volumePanel} from '../src/view/volumes'
+import {hiddenLines} from '../src/view/hiddenLines'
 
-it('draws only opaque volume strokes and corner marks in the AO camera',()=>{
+it('trims rear wires at visible faces and keeps the front outline when orbiting',()=>{
+  for(const direction of [1,-1]){
+    const wall=hiddenLines()
+    const points:P[]=[[0,0,0],[2,0,0],[2,2,0],[0,2,0]]
+    wall.face(direction===1?points:points.reverse())
+    const spans=(a:P,b:P)=>{
+      const out:number[][]=[]
+      wall.visible(a,b,(start,end)=>out.push([start[0],end[0]]))
+      return out
+    }
+    expect(spans([0,0,0],[2,0,0])).toEqual([[0,2]])
+    expect(spans([0,1,1],[2,1,1])).toEqual([[0,2]])
+    expect(spans([0,1,-1],[2,1,-1])).toEqual([])
+    const clipped=spans([-1,1,-1],[3,1,-1])
+    expect(clipped).toHaveLength(2)
+    expect(clipped[0][1]).toBeCloseTo(0)
+    expect(clipped[1][0]).toBeCloseTo(2)
+  }
+})
+
+it('draws only strokes and corner marks before fading the whole overlay in the AO camera',()=>{
   const camera=new OrthographicCamera(-540,540,960,-960,.08,500)
   const target=new Vector3(0,3,0)
   const views=studyCameras(camera,true)
@@ -34,6 +55,17 @@ it('draws only opaque volume strokes and corner marks in the AO camera',()=>{
       expect(target.clone().project(views.ao).y).toBeLessThan(0)
       drawVolumes(canvas,views.volumes,model,'Rooms',undefined,undefined,0,false,false,'wires')
     }
+    const panel=volumePanel(canvas,views.ao,true)
+    ctx.fillRect.mockClear()
+    panel(model,new Matrix4())
+    const front=ctx.fillRect.mock.calls.length
+    expect(front).toBeGreaterThan(0)
+    ctx.fillRect.mockClear()
+    panel.setCulling(false)
+    expect(ctx.fillRect.mock.calls.length).toBeGreaterThan(front)
+    ctx.fillRect.mockClear()
+    panel.setCulling(true)
+    expect(ctx.fillRect.mock.calls.length).toBe(front)
     expect(ctx.stroke).toHaveBeenCalled()
     expect(ctx.fillRect).toHaveBeenCalled()
     expect(ctx.fill).not.toHaveBeenCalled()

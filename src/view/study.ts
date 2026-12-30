@@ -6,8 +6,7 @@ export const studyOrbit=[28.092413,15.739205] as const
 
 // Measure once in the opening orientation. Keep this crop steady during
 // a drag, so turning the house doesn't cause a second zoom.
-function houseBounds(b:Building){
-  const az=studyOrbit[0]*rad,el=studyOrbit[1]*rad
+export function houseBounds(b:Building,az=studyOrbit[0]*rad,el=studyOrbit[1]*rad){
   const ca=Math.cos(az),sa=Math.sin(az),ce=Math.cos(el),se=Math.sin(el)
   let left=Infinity,right=-Infinity,top=-Infinity,bottom=Infinity
   const project=(x:number,y:number,z:number)=>{

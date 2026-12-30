@@ -12,11 +12,14 @@ export function woodWear(age:number){
 // Bare timber is the default. Only canvas and glowing coals need overrides.
 export function setFinish(geometry:BufferGeometry,batch:Batch){
   const finish=new Float32Array(geometry.getAttribute('position').count)
+  writeFinish(finish,batch)
+  geometry.setAttribute('_finish',new BufferAttribute(finish,1))
+}
+export function writeFinish(finish:Float32Array,batch:Batch){
   let start=0
   batch.ends.forEach((end,i)=>{
     if(batch.embers.has(i))finish.fill(5,start,end)
     else if(batch.tarps.has(i)||batch.roofTarps.has(i))finish.fill(1,start,end)
     start=end
   })
-  geometry.setAttribute('_finish',new BufferAttribute(finish,1))
 }

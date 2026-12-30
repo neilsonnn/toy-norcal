@@ -68,7 +68,7 @@ export const authored:Design[]=[
   study('Old Timey','Lookouts','pin-7 2427','The other unusually tall building. A tiny upper room projects just beyond a flared wall of hand-cut shakes.',701,{...quiet,grade:5,aspect:-162,trees:3,species:'oak'},
     [C,'Bunkhouse',{span:2.67,depth:2.66,y:0.275,floors:2,wall:2.038,roof:'shed',rise:0.79,cladding:'shakes',cover:'shingle',eave:0.35,window:'ribbon',width:0.793,panes:2,door:'none',stove:true,wear:0.737,skew:-0.078,taper:0.096,flare:0.075,roll:-2.3}],
     [S,'Shingled entry',{dock:'front',span:3.01,depth:2.17,z:-0.621,x:-0.31,flare:-0.208,wall:2.115,cladding:'shakes',cover:'shingle',roof:'pyramid',rise:0.816,ridge:0.294,door:'plank',entry:'right',window:'none',fitting:'bench',wear:0.928,turn:7}],
-    [L,'Screened porch',{dock:'left',span:1.342,depth:2.62,x:0.22,wall:1.979,roof:'lean',rise:0.629,window:'grid',panes:4,height:0.78,width:0.78,fitting:'none'}]),
+    [L,'Screened porch',{room:'empty',dock:'left',span:1.342,depth:2.62,x:0.22,wall:1.979,roof:'lean',rise:0.629,window:'grid',panes:4,height:0.78,width:0.78,fitting:'none'}]),
 
   // Lookouts and lean-tos. Long posts do the work of a lower storey.
   study('Book shed','Cabins','2418 2433 2416','The wall kicks out halfway along its length to take a pair of discarded casements. At the door the room is scarcely wider than a bed.',3833,{...quiet,trees:3,grade:6,aspect:84},
@@ -184,6 +184,11 @@ export const filmOrder=[
   ...heroes.slice(opener),...heroes.slice(0,opener),
   ...library.slice(0,firstHero).map((_,i)=>i),
 ]
+
+// The square cover opens on Three red peaks. Its first eight arrow stops
+// are also the numbered hero links, independent of the film edits.
+const squareLead=53-1
+export const squareOrder=[squareLead,...filmOrder.filter(id=>id!==squareLead)]
 
 // These are the one-based design numbers on the cover. Follow the selected
 // opening with the remaining designs in their usual film order.

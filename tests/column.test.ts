@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {columnFrame,columnGrove,columnSeconds,cleanCabins} from '../src/model/column'
+import {columnFrame,columnGrove,columnSeconds,cleanCabins,columnPreset} from '../src/model/column'
 import {coverOrder,filmOrder,library} from '../src/model/library'
 import {lifePlan,restored,stateAt,buildAt} from '../src/model/lifetime'
 import {generate} from '../src/model/generate'
@@ -36,6 +36,12 @@ describe('three simultaneous lives',()=>{
       expect(stateAt(plan,columnFrame(plan,.5,'sparse').time).rooms.every(r=>r.built===1)).toBe(true)
       expect(stateAt(plan,columnFrame(plan,59/60,'sparse').time).removal).toBeGreaterThanOrEqual(.75)
     }
+  })
+  it('keeps the color and cover finishes on the same clean cut',()=>{
+    expect(columnPreset('cycle')).toEqual({cut:'clean',finish:'color'})
+    expect(columnPreset('color')).toEqual(columnPreset('cycle'))
+    expect(columnPreset('cover')).toEqual({cut:'clean',finish:'cover'})
+    expect(columnPreset('clean')).toEqual({cut:'clean',finish:'clean'})
   })
   it('runs straight through collapse and ends on two cleared frames in all 24 cabins',()=>{
     const cabins=docs.slice(0,cleanCabins)

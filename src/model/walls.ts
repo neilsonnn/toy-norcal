@@ -37,6 +37,7 @@ function board(c:Carpenter,e:Edge,holes:Hole[],path:UV[],vertical:boolean,layer:
         p[2]+=drift*(1-factor)*e.out[2]
       }
     }
+    if(c.out.solid.repairSites)c.repairSite(cutSeed+'/'+pieces.indexOf(piece),points,e.out)
     c.slab(points,scale(e.out,0.094),surface,(b-y>0.17&&a-x>0.18&&vertical)?0.009:0)
     if(vertical && c.r.cladding==='batten' && piece.length===4 && b-y>0.32 && a-x>0.19) {
       const start=points[1],end=points[2]

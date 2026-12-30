@@ -12,12 +12,14 @@ export const papers={
   gray:{background:'#575757',sun:100,fill:22},
   cover:{...cover.paper,sun:100,shadows:80,simulationSpeed:1.5},
   dark:{
-    background:'#1b1b1b',sun:64,fill:0,shadows:69,
-    fade:true,bottomY:-1,bottomOpacity:94,topY:18,topOpacity:0,
+    background:'#1b1b1b',sun:65,fill:95,shadows:100,
+    fade:true,bottomY:-1,bottomOpacity:97,topY:16,topOpacity:0,
   },
 } satisfies Record<string,Palette & Partial<Paper>>
 
-export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(paper:Paper,cover:boolean,wire:boolean,clay:boolean,definitions:boolean,seams:boolean)=>void,onCover:()=>void){
+// Two and Three Views define Charcoal. Only the fill changes for B&W.
+const charcoalFill={color:papers.dark.fill,bw:40}
+export function paperControls(query:URLSearchParams,signal:AbortSignal,monochrome:()=>boolean,apply:(paper:Paper,cover:boolean,wire:boolean,clay:boolean,definitions:boolean)=>void,onCover:()=>void){
   const root=document.documentElement
   const panel=document.querySelector<HTMLElement>('#paper')!
   const themeColor=document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!
@@ -32,24 +34,22 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
   const wireframe=panel.querySelector<HTMLButtonElement>('#wireframe')!
   const clayView=panel.querySelector<HTMLButtonElement>('#clay')!
   const volumes=panel.querySelector<HTMLButtonElement>('#definitions')!
+  const assembly=['assembly','boom','batches'].includes(query.get('layout')??'')
+  if(assembly)volumes.firstChild!.textContent='Building volume wires '
   let definitions=query.get('volumes')!=='0'
-  const intersections=panel.querySelector<HTMLButtonElement>('#intersections')!
-  let seams=query.get('seams')!=='0'
   const legacy=query.get('view')==='breakdown'
-  let wire=legacy||query.get('wireframe')==='1'
+  let wire=legacy||(query.has('wireframe')?query.get('wireframe')==='1':query.get('layout')==='assembly')
   let clay=legacy||query.get('view')==='clay'
   // Keep studio lighting independent of the selected paper preset.
-  const studio={background:'#f4f2ed',sun:100,fill:69,shadows:62}
+  const studio={background:'#f4f2ed',sun:80,fill:69,shadows:62}
   const requested=query.get('paper')
   let selected:keyof typeof papers=requested==='cover'||requested==='white'||requested==='dark'||requested==='gray'?requested:query.get('dark')==='1'?'dark':'gray'
   const options=panel.querySelectorAll<HTMLButtonElement>('button[data-paper]')
   // Study inherits its playback settings from Cover, even on Charcoal.
   const study=query.get('layout')==='study'
-  const presets=study?{
-    ...papers,
-    cover:{...papers.cover,simulationSpeed:1.25},
-    dark:{...papers.dark,fill:75},
-  }:papers
+  const presets=study?{...papers,cover:{...papers.cover,simulationSpeed:1.25}}:papers
+  const mode=()=>monochrome()?'bw':'color'
+  const fill={...charcoalFill}
   const current:Paper=selected==='cover'||study?{...presets.cover,...presets[selected]}:{
     simulationSpeed:1.5,shadows:80,fade:true,
     bottomY:-1,bottomOpacity:100,topY:2.8,topOpacity:0,
@@ -58,12 +58,13 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
     ...presets[selected],
   }
   function update(){
+    if(selected==='dark')current.fill=fill[mode()]
     for(const {key,button,controls} of effects){
       button.setAttribute('aria-pressed',String(current[key]))
       button.querySelector('span')!.textContent=current[key]?'On':'Off'
       controls.hidden=!current[key]
     }
-    for(const [button,on] of [[wireframe,wire],[clayView,clay],[volumes,definitions],[intersections,seams]] as const){
+    for(const [button,on] of [[wireframe,wire],[clayView,clay],[volumes,definitions]] as const){
       button.setAttribute('aria-pressed',String(on))
       button.querySelector('span')!.textContent=on?'On':'Off'
     }
@@ -87,9 +88,8 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
         key.endsWith('Y')?current[key].toFixed(2):field.value+'%'
       field.parentElement!.querySelector('output')!.value=value
     }
-    apply(active,selected==='cover'&&!clay,wire,clay,clay&&definitions,clay&&seams)
+    apply(active,selected==='cover'&&!clay,wire,clay,(assembly||clay)&&definitions)
   }
-  intersections.addEventListener('click',()=>{seams=!seams;update()},{signal})
   volumes.addEventListener('click',()=>{definitions=!definitions;update()},{signal})
   clayView.addEventListener('click',()=>{clay=!clay;update()},{signal})
   wireframe.addEventListener('click',()=>{wire=!wire;update()},{signal})
@@ -99,6 +99,7 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
     button.addEventListener('click',()=>{
       clay=false
       if(key==='cover')onCover()
+      if(key==='dark')fill[mode()]=charcoalFill[mode()]
       selected=key
       Object.assign(current,presets[key])
       update()
@@ -110,6 +111,7 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
     const key=field.name as Slider
     field.addEventListener('input',()=>{
       if(clay&&(key==='sun'||key==='fill'||key==='shadows'))studio[key]=field.valueAsNumber
+      else if(selected==='dark'&&key==='fill')fill[mode()]=field.valueAsNumber
       else current[key]=field.valueAsNumber
       if(key==='bottomY')current.bottomY=Math.min(current.bottomY,current.topY)
       if(key==='topY')current.topY=Math.max(current.bottomY,current.topY)

@@ -2,11 +2,24 @@ import {describe,expect,it} from 'vitest'
 import {generate} from '../src/model/generate'
 import {filmOrder,library} from '../src/model/library'
 import {lifePlan,present,restored,schedule,stateAt,timing} from '../src/model/lifetime'
+import {makeStudy,studies} from '../src/model/housePairs'
 import {sharedSite} from '../src/model/sharedSite'
 
 describe('Furnishings through the timelapse',()=>{
   const homes=filmOrder.map(i=>library[i])
   const {placements}=sharedSite(homes)
+  it('keeps the outdoor bench and leaves indoor furniture off the porch throughout each morph',()=>{
+    for(const [id,porch] of [[14,'b'],[15,'c']] as const){
+      const loop=makeStudy(studies.findIndex(g=>g.ids[0]===id),n=>restored(placements.get(library[n-1])!))
+      for(let frame=0;frame<=12;frame++){
+        const b=generate(loop.sample(loop.seconds*frame/12),true)
+        const props=b.space.volumes.filter(v=>v.id===porch&&v.kind==='prop').map(v=>v.key)
+        expect(props).not.toContain('bookcase')
+        expect(props).not.toContain('bunk')
+        if(id===14)expect(props).toContain('bench')
+      }
+    }
+  })
   for(const home of homes)it(home.name+' has a stove that survives in the wreckage',()=>{
     const placed=placements.get(home)!
     const b=generate(restored(placed),true)

@@ -1,17 +1,21 @@
 import {Matrix4, Vector3, type Camera} from 'three'
+import {subtractStock} from '../model/convex'
+import {visibleRoofRuns} from '../model/roofSeams'
 import {crown} from '../model/layout'
 import {pitched} from '../model/profile'
 import {topology} from '../model/geodesic'
 import {domeCourses,domeGrid,slopes,pavilion} from '../model/envelope'
-import {clamp,distance,hash,mix,next,normal,random,type P} from '../model/math'
+import {bounds,clamp,distance,dot,hash,mix,next,normal,random,type P} from '../model/math'
 import {buildAt, type LifeState} from '../model/lifetime'
 import {displaced,floorClearance,supportField} from '../model/settlement'
 import {roofFlex,tipPoint} from './lifetime'
+import {localTime,wireAccent,type AssemblyOverlay,type AssemblyPart} from './assembly'
+import {hiddenLines} from './hiddenLines'
 import type {Building} from '../model/generate'
 
 export const layers=['Off','Rooms','Windows','Props','Access'] as const
 export type Layer=typeof layers[number]
-export type PlanOverlay=boolean|'outline'
+export type PlanOverlay=boolean|'outline'|AssemblyOverlay
 export const ink=['#4f77fb','#fb6741','#0cad91','#be59d9','#d69515','#117da5']
 // Definitions stay in the original house coordinates, like the timber batch.
 // Sample roof spans between joints so a ridge can bow between its end points.
@@ -52,11 +56,18 @@ export function volumePose(b:Building,room:LifeState['rooms'][number],seed:numbe
 
 // A brief construction drawing. Project the envelope once per logical edge
 // and draw the vertex handles in screen space, independent of room scale.
+type OutlineMode='outline'|'supports'|'wires'|'all-wires'
 const outlineInk=['#2088ff','#ff3833','#00ee38','#ffe000']
-function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[number,number],view:Matrix4,px:number,mode:'outline'|'supports'|'wires'){
-  const wires=mode==='wires'
+function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[number,number],view:Matrix4,px:number,mode:OutlineMode,animation?:AssemblyOverlay,life?:LifeState,seed=0,primary=false){
+  const wires=mode==='wires'||mode==='all-wires'
   const e=view.elements,eye=new Vector3(e[2],e[6],e[10]).normalize()
   const dir=new Vector3(),inner=new Vector3()
+  const occlusion=mode==='wires'?hiddenLines():undefined
+  const depth=eye.toArray() as P
+  const screen=(p:P):P=>[...project(p),dot(p,depth)]
+  // Collect all rooms before drawing the overlay, regardless of build order.
+  type Path={points:P[];closed:boolean}
+  const passes:{color:string;small:boolean;paths:Path[];accent:number}[]=[]
   const ring=(points:P[])=>points.length<=10?points:Array.from({length:8},(_,i)=>{
     const t=i*points.length/8,j=Math.floor(t)
     return mix(points[j],next(points,j),t-j)
@@ -67,23 +78,66 @@ function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[n
   g.lineJoin='miter'
   g.setLineDash([])
   g.globalAlpha=1
-  b.layout.active.forEach((f,i)=>{
-    const r=f.region,base=ring(f.base),rim=ring(crown(r))
+  function stroke(color:string,small:boolean,paths:Path[],accent=0){
     const vertices=new Map<string,[number,number]>()
-    const point=(p:P)=>{
-      const [x,y]=project(p)
-      const key=Math.round(x/px)+','+Math.round(y/px)
-      vertices.set(key,[x,y])
-      return [x,y] as const
+    const mark=([x,y]:P)=>vertices.set(Math.round(x/px)+','+Math.round(y/px),[x,y])
+    g.strokeStyle=g.fillStyle=color
+    g.beginPath()
+    for(const path of paths){
+      const points=path.points.map(screen)
+      if(!occlusion){
+        points.forEach((p,j)=>{
+          mark(p)
+          if(j)g.lineTo(p[0],p[1])
+          else g.moveTo(p[0],p[1])
+        })
+        if(path.closed)g.closePath()
+        continue
+      }
+      for(let j=0;j<points.length-(path.closed?0:1);j++){
+        const a=points[j],b=next(points,j)
+        occlusion.visible(a,b,(start,end)=>{
+          g.moveTo(start[0],start[1]);g.lineTo(end[0],end[1])
+          // Don't place handles on the cut ends of an edge.
+          if(start===a)mark(a)
+          if(end===b)mark(b)
+        })
+      }
     }
-    const path=(pts:P[],closed=false)=>{
-      pts.forEach((p,j)=>j?g.lineTo(...point(p)):g.moveTo(...point(p)))
-      if(closed)g.closePath()
+    g.globalAlpha=accent||(wires?1:small?.73:.85)
+    g.stroke()
+    if(!small&&!accent)g.globalAlpha=1
+    for(const [x,y] of vertices.values()){
+      if(small)g.fillRect(x-1.5*px,y-1.5*px,3*px,3*px)
+      else g.fillRect(Math.round(x-2.5*px),Math.round(y-2.5*px),5*px,5*px)
+    }
+  }
+  b.layout.active.forEach((f,i)=>{
+    if(life?.removal===1)return
+    const t=animation?localTime(animation.seconds,i):Infinity
+    const room=life?.rooms.find(item=>item.id===f.region.id)
+    const pose=room&&life?volumePose(b,room,seed,life.removal):undefined
+    const roof=pose?(p:P)=>pose.roof(f.toWorld(p)):f.toWorld
+    const floor=pose?(p:P)=>pose.floor(f.toWorld(p)):f.toWorld
+    const r=f.region
+    // The model already contains the animated dimensions and placement.
+    // Never transform the plan a second time, including the cut openings.
+    const contour=animation?(p:P[])=>p:ring
+    const base=contour(pose?f.base.map(pose.floor):f.base),rim=contour(crown(r))
+    const color=animation&&!primary?'#fff':outlineInk[i%outlineInk.length]
+    let paths:Path[]=[]
+    const path=(points:P[],closed=false)=>paths.push({points,closed})
+    function flush(small:boolean,part:AssemblyPart='walls'){
+      if(!paths.length)return
+      if(occlusion)passes.push({color,small,paths,accent:animation?wireAccent(t,part):0})
+      else stroke(color,small,paths)
+      paths=[]
     }
     // Wind the projected faces alike so the far wall and roof cannot
     // double the tint behind the frame. Keep the edge path separate.
     const faces=wires?undefined:new Path2D()
     const face=(points:P[])=>{
+      occlusion?.face(points.map(screen))
       if(!faces)return
       const xy=points.map(project)
       const area=xy.reduce((sum,[x,y],j)=>{
@@ -94,87 +148,144 @@ function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[n
       xy.forEach(([x,y],j)=>j?faces.lineTo(x,y):faces.moveTo(x,y))
       faces.closePath()
     }
-    g.strokeStyle=g.fillStyle=outlineInk[i%outlineInk.length]
-    g.beginPath()
-    if(mode!=='outline'){
-      // Draw the piles and their landings with smaller corner markers.
-      for(const {id,foot,head} of b.space.supports){
-        if(id!==r.id)continue
-        path(foot,true)
-        path(head,true)
-        face(foot)
-        face(head)
-        foot.forEach((p,j)=>{
-          path([p,head[j]])
-          face([p,next(foot,j),next(head,j),head[j]])
-        })
+    g.fillStyle=color
+    function prism(start:P[],end:P[]){
+      path(start,true)
+      path(end,true)
+      face(start)
+      face(end)
+      start.forEach((p,j)=>{
+        path([p,end[j]])
+        face([p,next(start,j),next(end,j),end[j]])
+      })
+    }
+    if(!animation&&mode!=='outline'){
+      for(const support of b.space.supports){
+        if(support.id!==r.id)continue
+        prism(support.foot,support.head)
       }
-      g.globalAlpha=wires?1:.73
-      g.stroke()
-      for(const [x,y] of vertices.values())g.fillRect(x-1.5*px,y-1.5*px,3*px,3*px)
-      vertices.clear()
-      g.beginPath()
+      flush(true)
     }
     path(base,true)
     face(base)
+    if(animation)flush(false,'floor')
+    if(t<.19||(pose&&!pose.standing))return
     const panels=pitched(r)||r.roof==='flat'?slopes(r,rim).panels:[]
     const corners=panels.flat()
+    // Terminate the white plan on the same wall that stops the boards.
+    // Only the roof changes. The volume and its editable floor stay intact.
+    const stops=animation&&!animation.wallsOnly?b.space.rooms[i].stops:[]
+    const clipped=(poly:P[])=>stops.length?subtractStock([poly],bounds(poly),stops,false).flat():[poly]
     // Project each roof edge down to the floor, including split gables.
     for(const panel of panels.length?panels:[rim]){
-      const upper=panel.map(f.toWorld)
-      const lower=panel.map(([x,,z])=>f.toWorld([x/(1+r.flare),0,z/(1+r.flare)]))
-      face(upper)
-      upper.forEach((p,j)=>face([p,next(upper,j),next(lower,j),lower[j]]))
+      const upper=panel.map(roof)
+      const lower=panel.map(([x,,z])=>floor([x/(1+r.flare),0,z/(1+r.flare)]))
+      if(!animation?.wallsOnly)clipped(upper).forEach(face)
+      upper.forEach((p,j)=>{
+        const q=next(upper,j)
+        // The two halves of a gable share a ridge. It isn't a wall edge.
+        if(animation?.wallsOnly){
+          const a=panel[j],b=next(panel,j)
+          const shared=panels.some(other=>other!==panel&&[a,b].every(v=>
+            other.some(w=>Math.abs(v[0]-w[0])+Math.abs(v[2]-w[2])<1e-5)))
+          if(shared)return
+          path([p,q])
+        }
+        face([p,q,next(lower,j),lower[j]])
+      })
     }
-    if(panels.length){
-      for(const panel of panels)path(panel.map(f.toWorld),true)
+    if(animation?.wallsOnly){
+      flush(false,'walls')
+    }else if(panels.length){
+      const blockers=stops.map(cell=>({cell,ownsFlush:false}))
+      for(const panel of panels){
+        const points=panel.map(roof)
+        if(!stops.length){path(points,true);continue}
+        // Only trace real perimeter runs, never the extra edges introduced
+        // by convex decomposition at a clipped corner.
+        points.forEach((a,j)=>{
+          for(const edge of visibleRoofRuns(a,next(points,j),[0,0,0],blockers))path(edge)
+        })
+      }
+      if(stops.length)for(const seam of b.seams){
+        if(seam.kind==='wall'&&seam.rooms[0]===r.id)path([seam.a,seam.b])
+      }
     }else{
-      path(rim.map(f.toWorld),true)
-      // Keep just the silhouette of round roofs instead of tessellating the dome.
-      if(r.roof==='dome'){
+      path(rim.map(roof),true)
+      // Unfold the generator's geodesic panels. Static overview drawings
+      // retain the simplified silhouette, even for a dense four-frequency shell.
+      if(animation&&r.roof==='dome'&&r.shell!=='crowned'){
+        const grid=domeGrid(r,domeCourses(r,rim).peak).map(roof)
+        const edges=new Set<number>()
+        flush(false,'roof')
+        for(const triangle of topology(r.shell).faces){
+          face(triangle.map(j=>grid[j]))
+          triangle.forEach((a,k)=>{
+            const b=next(triangle,k),key=Math.min(a,b)*grid.length+Math.max(a,b)
+            if(!edges.has(key))path([grid[a],grid[b]])
+            edges.add(key)
+          })
+        }
+        flush(true,'roof')
+      }else if(r.roof==='dome'){
         const {shoulder,peak}=domeCourses(r,rim)
-        const ribs=rim.map((p,j)=>[p,shoulder[j],peak].map(f.toWorld)).filter((_,j)=>j%2===0)
+        const ribs=rim.map((p,j)=>[p,shoulder[j],peak].map(roof)).filter((_,j)=>animation||j%2===0)
         ribs.forEach((rib,j)=>{
           path(rib)
           const neighbor=next(ribs,j)
-          face([...rib,neighbor[1],neighbor[0]])
+          if(!wires)face([...rib,neighbor[1],neighbor[0]])
+        })
+        if(occlusion)rim.forEach((p,j)=>{
+          face([p,next(rim,j),next(shoulder,j),shoulder[j]].map(roof))
+          face([shoulder[j],next(shoulder,j),peak].map(roof))
         })
       }else if(r.roof!=='none'){
         const {peak}=pavilion(r,rim)
         rim.forEach((p,j)=>{
           const q=next(rim,j)
-          path([p,peak(p)].map(f.toWorld))
-          face([p,q,peak(q),peak(p)].map(f.toWorld))
+          path([p,peak(p)].map(roof))
+          face([p,q,peak(q),peak(p)].map(roof))
         })
       }
     }
+    if(animation)flush(false,'roof')
     rim.forEach((p,j)=>{
       const eave=corners.find(q=>Math.abs(p[0]-q[0])+Math.abs(p[2]-q[2])<1e-5)??p
-      path([base[j],f.toWorld(eave)])
+      path([base[j],roof(eave)])
     })
     if(faces){
       g.globalAlpha=.05
       g.fill(faces)
     }
-    // Slice each opening at its wall. Omit traffic clearance, the rear
-    // façade and all furnishing/prop bounds.
+    if(animation)flush(false,'walls')
+    // Slice each opening at its wall. Only the unculled overlay shows both sides.
     for(const v of b.space.volumes){
       if(v.id!==r.id||(v.kind!=='door'&&v.kind!=='window')||v.wallT===undefined)continue
       const n=v.points.length/2,t=v.wallT
       dir.fromArray(v.points[n]).sub(inner.fromArray(v.points[0]))
-      if(dir.normalize().dot(eye)<.16)continue
+      if(mode!=='all-wires'&&dir.normalize().dot(eye)<.16)continue
       const opening=ring(v.points.slice(0,n).map((p,k)=>mix(p,v.points[n+k],t)))
-      path(opening,true)
+      path(pose?opening.map(pose.wall):opening,true)
       if(wires)continue
       const pane=new Path2D()
       opening.forEach((p,j)=>j?pane.lineTo(...project(p)):pane.moveTo(...project(p)))
       g.fill(pane)
     }
-    g.globalAlpha=wires?1:.85
-    g.stroke()
-    g.globalAlpha=1
-    for(const [x,y] of vertices.values())g.fillRect(Math.round(x-2.5*px),Math.round(y-2.5*px),5*px,5*px)
+    flush(false,'openings')
   })
+  for(const {color,small,paths} of passes)stroke(color,small,paths)
+  if(animation){
+    // Fade the complete drawing at once. Intersecting wires stay at 45%
+    // and only the currently changing edges catch the extra light.
+    g.save()
+    g.globalCompositeOperation='destination-in'
+    g.globalAlpha=animation.opacity*(primary?2:1)
+    g.fillRect(0,0,g.canvas.width,g.canvas.height)
+    g.restore()
+    for(const {color,small,paths,accent} of passes){
+      if(accent>0)stroke(color,small,paths,.92*accent)
+    }
+  }
   g.restore()
 }
 
@@ -182,28 +293,41 @@ function drawPlanOutline(g:CanvasRenderingContext2D,b:Building,project:(p:P)=>[n
 // projection while the only motion in the study is foliage and smoke.
 export function volumePanel(canvas:HTMLCanvasElement,camera:Camera,wires=false){
   const projection=new Matrix4(),last=new Matrix4()
-  let previous:Building|undefined
-  return (b:Building,house:Matrix4)=>{
+  const placement=new Matrix4()
+  let previous:Building|undefined,cull=true
+  function paint(b:Building){
+    const mode=wires?(cull?'wires':'all-wires'):'supports'
+    drawVolumes(canvas,camera,b,'Rooms',placement,undefined,0,false,false,mode)
+  }
+  function draw(b:Building,house:Matrix4){
     projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(house)
     const d=devicePixelRatio
     if(b===previous&&last.equals(projection)&&canvas.width===Math.round(canvas.clientWidth*d)
       &&canvas.height===Math.round(canvas.clientHeight*d))return
     previous=b
     last.copy(projection)
-    drawVolumes(canvas,camera,b,'Rooms',house,undefined,0,false,false,wires?'wires':'supports')
+    placement.copy(house)
+    paint(b)
   }
+  draw.setCulling=(enabled:boolean)=>{
+    if(!wires||cull===enabled)return
+    cull=enabled
+    // Refresh the cached overlay even when the house and camera are held.
+    if(previous)paint(previous)
+  }
+  return draw
 }
 
 /** Draw from the actual solver points after each camera update. Keeping
  * this in a separate canvas leaves glTF, PNG and glass captures clean. */
-export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:Layer,house?:Matrix4,life?:LifeState,seed=0,seams=false,filled=false,preview:PlanOverlay|'supports'|'wires'=false){
+export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:Layer,house?:Matrix4,life?:LifeState,seed=0,primary=false,filled=false,preview:PlanOverlay|OutlineMode=false){
   const g=el.getContext('2d')!
   const halo=filled?(getComputedStyle(el).getPropertyValue('--grid-gray').trim()||'#575757'):'#fff'
   const w=el.clientWidth,h=el.clientHeight,d=devicePixelRatio
   if(el.width!==Math.round(w*d)||el.height!==Math.round(h*d)){el.width=Math.round(w*d);el.height=Math.round(h*d)}
   g.setTransform(d,0,0,d,0,0)
   g.clearRect(0,0,w,h)
-  if(layer==='Off'&&!seams)return
+  if(layer==='Off')return
   const matrix=new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
   if(house)matrix.multiply(house)
   const q=new Vector3()
@@ -211,9 +335,10 @@ export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:
     q.fromArray(p).applyMatrix4(matrix)
     return [(1+q.x)*w/2,(1-q.y)*h/2]
   }
-  if(typeof preview==='string'){
+  if(typeof preview==='string'||typeof preview==='object'){
     const view=camera.matrixWorldInverse.clone()
     if(house)view.multiply(house)
+    if(typeof preview==='object')return drawPlanOutline(g,b,project,view,clamp(Math.min(w,h)/800,.94,1.95),'wires',preview,life,seed,primary)
     return drawPlanOutline(g,b,project,view,1,preview)
   }
   g.lineJoin='round';g.lineCap='round'
@@ -247,8 +372,9 @@ export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:
   }
   const top=Math.abs(camera.matrixWorld.elements[9])>.99
   const poses=new Map(life?.rooms.map(room=>[room.id,volumePose(b,room,seed,life.removal)]))
-  if(layer!=='Off')b.layout.active.forEach((f,i)=>{
-    const color=ink[i%ink.length]
+  const colors=primary?outlineInk:ink
+  b.layout.active.forEach((f,i)=>{
+    const color=colors[i%colors.length]
     g.strokeStyle=g.fillStyle=color
     const r=f.region
     if(layer!=='Rooms'){
@@ -370,13 +496,4 @@ export function drawVolumes(el:HTMLCanvasElement,camera:Camera,b:Building,layer:
       g.fillStyle=halo;g.fill();g.lineWidth=1.5;g.stroke()
     }
   })
-  // The first room owns the flashing. The line follows that roof even
-  // when a second room settles away from the original cut.
-  if(seams)for(const seam of b.seams){
-    const [owner,neighbor]=seam.rooms,pose=poses.get(owner)
-    if(pose?.standing===false||poses.get(neighbor)?.standing===false)continue
-    const path=[seam.a,seam.b]
-    g.strokeStyle='#e00064'
-    line(pose?pose.path(path):path,2.6,1)
-  }
 }

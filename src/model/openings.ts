@@ -24,7 +24,7 @@ export const pointOnWall = (r:Region,e:Edge) => (s:number,y:number,d=0):P =>
   add(wallPoint(r,mix(e.a,e.b,s/e.len),y),e.out,d)
 export function entrance(r:Region,es:Edge[]) {
   const edge=closestEdge(es,r.entry)
-  const w=Math.min(edge.len*0.85,r.door==='pair'?1.58:0.94)
+  const w=Math.min(edge.len*0.85,r.door==='pair'?1.58:0.94)*(r.doorScale??1)
   const center=edge.len/2+r.jamb*(edge.len-w-0.08)/2
   const left=center-w/2,right=center+w/2
   const y=r.deck==='balcony'&&r.floors>1?r.wall:0
@@ -70,7 +70,7 @@ function outer(c:Carpenter,e:Edge,h:Hole,d:Entrance) {
   const x=d.left,w=d.right-d.left, high=d.h-d.y
   const pair=r.door==='pair',glazed=r.door==='glazed'||pair
   const sill=glazed?high*0.32:high*0.73, head=high-0.17
-  const gap=glazed?0.104:w*0.32
+  const gap=glazed?Math.min(.104,w*(pair?.2:.4)):w*0.32
   c.stage='Windows'
   c.out.solid.mark('uprights',()=>{
     for(const side of [h.min,h.max])c.beam(P(side,0,0.042),P(side,high+0.045,0.042),0.115,0.174,c.accent,e.out,0.011)

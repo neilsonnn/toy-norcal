@@ -65,6 +65,10 @@ export interface Region extends Facade {
   passage: typeof passages[number]
   room: typeof rooms[number]
   door: typeof doors[number]
+  /** Fraction of the normal opening during a change of entrance. */
+  doorScale?: number
+  /** Reach of the handmade overhangs as the room slides away. */
+  detailReach?: number
   entry: Face
   jamb: number
   other: Partial<Record<Face, Partial<Facade>>>

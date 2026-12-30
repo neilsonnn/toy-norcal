@@ -2,7 +2,7 @@ import {Ray,Vector3} from 'three'
 import type {Design} from './recipe'
 import {resolve} from './layout'
 import {cornerLoads,fallBand,fallDirection,settlementAt} from './settlement'
-import {clamp,random,type P} from './math'
+import {clamp,hash,random,type P} from './math'
 import type {Building} from './generate'
 import type {Batch,Stage} from './joinery'
 
@@ -50,13 +50,12 @@ export const clearanceSteps=8
 // at a time. Keep the far half standing even at maximum decay.
 const partialBeats=[.76,.79,.82,.85,.90,.93,.96,.99]
 export type CollapseMode='mixed'|'off'|'original'|'all'|'partial'
-export function lifePlan(d:Design,buildSeconds=timing.buildSeconds,clearSeconds=0,mode:CollapseMode='off',together=false){
+export function lifePlan(d:Design,buildSeconds=timing.buildSeconds,clearSeconds=0,mode:CollapseMode='off',together=false,layout=resolve(d)){
   clearSeconds=clamp(clearSeconds,0,2)
   buildSeconds=clamp(buildSeconds,.5,2)
   const livedEnd=buildSeconds+timing.livedSeconds
   const clearAt=livedEnd+timing.decaySeconds
   const parts=d.parts.filter(p=>!p.hidden)
-  const layout=resolve(d)
   const ruin=d.family==='Ruins'&&parts.some(p=>p.loss>=.12||p.gaps>=.1)
   // Recover the earlier, seed-selected endings without changing saved designs.
   const fate=random(d.seed,'fate')()
@@ -188,23 +187,32 @@ export const glassOut=roofLoss[12]
 export const tarpAt=roofLoss[14]
 const wearBeats=[...new Set([...repairBeats,...roofLoss,.12,.34,.55,.62,.86,.968,lastBeat])].sort((a,b)=>a-b)
 
-// In a synchronized build the rooms age together. Find the first age at
-// each threshold once, so a fast edit can show every failure in order.
+// Invert the same weather curve for edits that assign time to specific
+// failures. Precompute it, since the live house changes every frame.
+function ageAtDamage(loss:number){
+  let low=0,high=1
+  for(let i=0;i<32;i++){
+    const mid=(low+high)/2
+    if(weather(mid)<loss)low=mid
+    else high=mid
+  }
+  return high
+}
+export const fallAges=fallBeats.map(ageAtDamage)
 export function damageAges(){
   const ages=slipBeats.map(t=>t*timing.livedSeconds/(timing.livedSeconds+timing.decaySeconds))
-  for(const beat of new Set([...wearBeats,...fallBeats])){
-    let low=0,high=1
-    for(let i=0;i<32;i++){
-      const mid=(low+high)/2
-      if(weather(mid)<beat)low=mid
-      else high=mid
-    }
-    ages.push(high)
-  }
+  for(const beat of new Set([...wearBeats,...fallBeats]))ages.push(ageAtDamage(beat))
   return ages.sort((a,b)=>a-b)
 }
 
-export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
+// End before the last timbers are carted off. Start at the next foundation.
+export function visibleHouseTime(plan:Plan,time:number){
+  const root=plan.rooms[0]
+  const first=root.start+(root.end-root.start)*(buildAt.Floors+.001)
+  return clamp(time,first,plan.clearAt+plan.clearSeconds*5/clearanceSteps)
+}
+
+export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean,morphing?:LifeState){
   const ids=new Map(plan.rooms.map((p,i)=>[p.id,i]))
   const xyz=batch.position
   // Keep posts on their own seed stream. Adding timber above a stone
@@ -223,8 +231,14 @@ export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
     x/=n;y/=n;z/=n
     const [u,h,v]=f.toLocal([x,y,z])
     const cut=batch.piles.has(i)?'post/'+post++:stock++
-    const noise=random(plan.seed,'stock/'+id+'/'+cut)
-    const rot=clamp(.5+.24*Math.sin(scar+u*1.24+v*.42)+.18*Math.cos(v*1.41-h*.72-scar)+.16*(noise()-.5))
+    // In a moving plan, inserting a board changes every later cut index.
+    // Anchor wear to the room instead so the missing patches travel with it.
+    const key=morphing&&batch.roofKeys?.get(i)
+    const grain=key ? hash(plan.seed,key)/4294967296 :
+      morphing ? .5+.5*Math.sin(7*u+3*h+5*v) : random(plan.seed,'stock/'+id+'/'+cut)()
+    // A recut roof keeps the same weak boards, even when a course stretches
+    // past a noise peak or the ridge passes over a different support.
+    const rot=key ? .12+.76*grain : clamp(.5+.24*Math.sin(scar+u*1.24+v*.42)+.18*Math.cos(v*1.41-h*.72-scar)+.16*(grain-.5))
     const tarp=batch.tarps.has(i),painted=batch.painted.has(i),muntin=batch.muntins.has(i)
     const roofTarp=batch.roofTarps.has(i),flue=batch.flues.has(i)
     const round=plan.rooms[room].round
@@ -329,9 +343,13 @@ export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
       const p=boards[i]
       p.lost=Math.min(p.lost,plan.slips[i%plan.slips.length][p.room])
     }
-    limitUnsupportedRoof(batch,pieces,plan)
+    // A moving pose is sampled only once. The roof contact graph can only
+    // affect the late failures, and cloth repairs need a broken roof.
+    if(!morphing||morphing.rooms.some(r=>r.decay>=.56&&!r.collapse))limitUnsupportedRoof(batch,pieces,plan)
   }
-  for(const i of batch.roofTarps)repairRoof(batch,pieces,pieces[i])
+  if(!morphing||morphing.rooms.some(r=>r.decay>=.21&&r.decay<roofLoss[14])){
+    for(const i of batch.roofTarps)repairRoof(batch,pieces,pieces[i])
+  }
   return pieces
 }
 export type Piece=ReturnType<typeof schedule>[number]

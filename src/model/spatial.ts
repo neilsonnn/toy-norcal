@@ -1,5 +1,5 @@
-import {bounds,dot,add,lift,rect,scale,sub,normal,norm,type P} from './math'
-import {edges,closestEdge,wallPoint,type Frame,type Edge,type Layout} from './layout'
+import {bounds,dot,add,lift,rect,scale,sub,normal,norm,next,distance,type P} from './math'
+import {edges,closestEdge,wallPoint,crown,wallHeight,type Frame,type Edge,type Layout} from './layout'
 import {cell,intersect,overlaps,skin,type Cell,type Box} from './convex'
 import {enclosure} from './envelope'
 import type {Entrance} from './openings'
@@ -32,10 +32,50 @@ function room(frame:Frame) {
     if(Math.abs(normal(world)[1])<.035)return
     return cell([...world,...world.map(p=>lift(p,-.25))])
   }).filter(whole)
-  return {frame,body,apron}
+  const peak=Math.max(...body.map(c=>c.max[1]),...apron.map(c=>c.max[1]))
+  return {frame,body,apron,peak,stops:[] as Cell[]}
 }
 type Room=ReturnType<typeof room>
-type Peer={neighbor:Room;body:Cell[];apron:Cell[];prior:boolean;partition?:number}
+type Peer={neighbor:Room;body:Cell[];apron:Cell[];stops:Cell[];trim:Cell[];prior:boolean;partition?:number}
+
+// A lower pitch can enter a wall and then emerge through the *other*
+// pitch further in. Make the first wall it hits the end of the run.
+// Test the finite wall segment: an overhang crossing another overhang,
+// a true valley or an isolated upper storey isn't a wall joint.
+function wallStop(wing:Room,host:Room){
+  if(!wing.apron.length||!host.body.length||wing.peak+.06>=host.peak)return
+  const frame=host.frame,r=frame.region
+  if(r.roof==='dome'||r.roof==='none')return
+  const rim=crown(r),contour=edges(rim)
+  const vertical=sub(frame.toWorld([0,1,0]),frame.toWorld([0,0,0]))
+  const atRim=(p:P)=>{
+    const height=Math.min(1,Math.max(0,p[1]/wallHeight(r)))
+    return scale(p,(1+r.flare)/(1+r.flare*height))
+  }
+  for(const panel of wing.apron){
+    const face=panel.points.slice(0,panel.points.length/2)
+    for(const body of host.body){
+      if(!overlaps(panel,body))continue
+      const cut=intersect([face],body)[0]
+      if(!cut)continue
+      const local=cut.map(frame.toLocal)
+      const touches=local.some((a,k)=>{
+        const b=next(local,k)
+        if(distance(a,b)<.09||Math.min(a[1],b[1])<0)return false
+        // An edge exactly at the eaves belongs to both pitches, so
+        // their intersection still needs its original valley flashing.
+        if(body.planes.some(({n,d})=>dot(n,vertical)>.32&&
+          [cut[k],next(cut,k)].every(p=>Math.abs(dot(p,n)-d)<1e-5)))return false
+        return contour.some(edge=>[a,b].every(p=>Math.abs(dot(sub(atRim(p),edge.a),edge.out))<.04))
+      })
+      if(!touches)continue
+      // At the eave the flare ends. Continue that outline vertically in
+      // the receiving room's own frame, including its pitch and roll.
+      return cell([...frame.path.map(p=>lift(p,-.27)),...rim,
+        ...rim.map(p=>lift(p,Math.abs(r.rise)+Math.abs(r.fall)+1))].map(frame.toWorld))
+    }
+  }
+}
 
 // Test each board against the same nominal roof surface. A rafter 10cm
 // below the finish then ends at the same valley as the shakes above it.
@@ -58,6 +98,18 @@ function valley(volume:Cell,facet:P[],up:P,prior:boolean):Cell|undefined{
   return {...volume,planes,min:sub(volume.min,offset),max:add(volume.max,offset)}
 }
 
+// The portion removed from an intersecting roof can no longer cut a
+// hole into the receiving roof. Split its cutter into outside half-spaces.
+function exclude(c:Cell,stop:Cell):Cell[]{
+  if(!overlaps(c,stop))return [c]
+  const pieces:Cell[]=[]
+  for(const {n,d} of stop.planes){
+    if(c.points.every(p=>dot(p,n)<d-1e-6))continue
+    pieces.push({...c,planes:[{n:scale(n,-1),d:-d},...c.planes]})
+  }
+  return pieces
+}
+
 /** A fresh spatial plan is derived from the recipe at every evaluation.
  * The wall, roof and detail passes share it. Nothing is serialized. */
 export class Spatial {
@@ -76,6 +128,8 @@ export class Spatial {
   private peers=new Map<Frame,Peer[]>()
   constructor(layout:Layout){
     this.rooms=layout.active.map(room)
+    const ends=this.rooms.map(wing=>this.rooms.map(host=>wing===host?undefined:wallStop(wing,host)))
+    this.rooms.forEach((room,i)=>{room.stops=ends[i].filter(whole)})
     this.rooms.forEach(({frame},i)=>{
       const peers:Peer[]=[]
       this.rooms.forEach((neighbor,j)=>{
@@ -86,7 +140,10 @@ export class Spatial {
         const partition=r.parent===frame.region.id&&dock!=='above'&&dock!=='free'
           ?closestEdge(edges(frame.path),dock).i:undefined
         const apron=neighbor.apron.map(c=>toLocal(c,frame))
-        peers.push({neighbor,body,apron,prior:j<i,partition})
+        const stop=ends[i][j]
+        const stops=stop?[toLocal(stop,frame)]:[]
+        const trim=neighbor.stops.map(c=>toLocal(c,frame))
+        peers.push({neighbor,body,apron,stops,trim,prior:j<i,partition})
       })
       this.peers.set(frame,peers)
     })
@@ -178,17 +235,23 @@ export class Spatial {
   }
   cutters(f:Frame,stage:Stage,wall?:Edge,facet?:P[]){
     const cuts:Cell[]=[]
-    for(const {body,apron,neighbor,prior,partition} of this.peers.get(f)!){
+    for(const {body,apron,stops,trim,neighbor,prior,partition} of this.peers.get(f)!){
       // Give a shared floor to the first section. The partition on the host
       // carries its doorway, header and lining; remove the redundant wing skin.
       if(stage==='Floors'&&!prior)continue
       if(wall&&partition===wall.i)continue
       if(f.region.dock==='above'&&f.region.parent===neighbor.frame.region.id&&stage==='Floors')continue
+      if(stage==='Roof'&&stops.length)cuts.push(...stops)
       if(stage==='Roof'&&facet){
         const m=f.matrix.elements,up:P=[m[1],m[5],m[9]]
+        const shields=trim.map(s=>valley(s,facet,up,true)).filter(whole)
         for(const solid of [...body,...apron]){
           const cut=valley(solid,facet,up,prior)
-          if(cut)cuts.push(cut)
+          if(!cut)continue
+          if(!shields.length){cuts.push(cut);continue}
+          let pieces=[cut]
+          for(const stop of shields)pieces=pieces.flatMap(part=>exclude(part,stop))
+          cuts.push(...pieces)
         }
       }else cuts.push(...body)
     }

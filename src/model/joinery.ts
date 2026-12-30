@@ -43,6 +43,10 @@ export class Batch {
    * between unlike roofs, without storing a separate mesh for every piece. */
   ends:number[]=[]
   // Piece indices in ends, shared by the editor and the decay sequence.
+  // Only needed when recutting a living house. A board keeps its identity
+  // across changes in plank count, triangulation and clipping.
+  roofKeys?:Map<number,string>
+  repairSites?:{source:number;key:string;face:P[]}[]
   readonly furnishings=new Set<number>()
   readonly furnitureGroups:{first:number,end:number}[]=[]
   readonly rigid=new Map<number,number>()
@@ -149,6 +153,8 @@ export class Carpenter {
   facet?:P[]
   private lastCut?:{stage:Stage;wall?:Edge;facet?:P[];cells:Cell[]}
   private lightIndex=0
+  roofGlass=true
+  detailPose?:(p:P)=>P
   vent?:P
   stage:Stage='Structure'
   passages:Passage[]=[]
@@ -163,7 +169,20 @@ export class Carpenter {
     this.accent=[lerp(wood[0],trim[0],this.r.trim),0,0.89]
     this.scar=this.rand()*tau
   }
-  stream(label:string){this.rand=random(this.seed,label)}
+  private run=''
+  // A roof course can gain a cut as its span changes. Address each board by
+  // room, facet and course, independently of the output triangle offsets.
+  private roofPart=''
+  private roofCounts?:Map<string,number>
+  roofPiece(label:string){this.roofPart=label}
+  stream(label:string){this.run=label;this.rand=random(this.seed,label)}
+  repairSite(key:string,points:P[],out:P){
+    const batch=this.out.solid
+    if(!batch.repairSites||points.length!==4)return
+    const face=points.map(p=>this.world(p))
+    if(dot(normal(points),out)<0)face.reverse()
+    batch.repairSites.push({source:batch.ends.length,key:this.r.id+'/'+this.run+'/'+key,face})
+  }
   jitter(amplitude:number){return (this.rand()-0.5)*2*amplitude*(0.82*this.r.rough+0.36*this.r.wear)}
   hand(amplitude:number){return (this.rand()-0.5)*2*amplitude*this.r.rough}
   tint(s:Surface,amount=0.2){return stain(s,1+this.jitter(amount))}
@@ -186,7 +205,7 @@ export class Carpenter {
   }
   prop(p:P,size:number,type:string,yaw=0){
     const m=this.frame.matrix.elements
-    this.out.props.push({p:this.world(p),scale:size,type,yaw:yaw+Math.atan2(m[8],m[10]),id:this.r.id})
+    this.out.props.push({p:this.world(this.detailPose?.(p)??p),scale:size,type,yaw:yaw+Math.atan2(m[8],m[10]),id:this.r.id})
   }
   private cuts(){
     if(this.layout.active.length===1)return []
@@ -198,6 +217,7 @@ export class Carpenter {
   }
   private face(path:P[],s:Surface=wood) {
     if(path.length<3) return
+    if(this.detailPose)path=path.map(this.detailPose)
     const shiny=s===glass
     const batch=shiny?this.out.panes:this.out.solid
     // Extra darkening at the splash line and below a run of roof drips.
@@ -240,7 +260,7 @@ export class Carpenter {
   }
   /** Glass is one outward-facing sheet, including on the opposite wall. */
   pane(path:P[],out:P){
-    if(path.length<3||dilapidated(this.r))return
+    if(path.length<3||dilapidated(this.r)||(!this.roofGlass&&this.stage==='Roof'))return
     const pane=dot(normal(path),out)<0?[...path].reverse():path
     const cuts=this.cuts(),key='light/'+this.lightIndex++
     const pieces=cuts.length?subtractStock([pane],bounds(pane),cuts,false):[[pane]]
@@ -267,8 +287,17 @@ export class Carpenter {
     faces.push(last.slice().reverse())
     const parts=cuts.length?subtractStock(faces,bounds(faces.flat()),cuts):[faces]
     if(!parts.length)return
+    const batch=this.out.solid
+    const start=batch.count
     for(const part of parts)for(const face of part)this.face(face,s)
-    this.out.solid.endPiece()
+    batch.endPiece()
+    if(batch.roofKeys&&this.stage==='Roof'&&batch.count>start){
+      const counts=this.roofCounts??=new Map()
+      const key=this.r.id+'/'+this.run+'/'+(this.roofPart||'frame')
+      const i=counts.get(key)??0
+      counts.set(key,i+1)
+      batch.roofKeys.set(batch.ends.length-1,key+'/'+i)
+    }
     this.out.pieces++
   }
   slab(points:P[],delta:P,s:Surface=wood,bevel=0) {

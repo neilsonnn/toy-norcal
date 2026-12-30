@@ -25,20 +25,24 @@ import { type Design } from '../model/recipe'
 import { type Building, generate } from '../model/generate'
 import {buildAt,restored,stateAt,type LifeState,type Plan} from '../model/lifetime'
 import {agingMesh} from './lifetime'
+import {sharedRepairSites} from '../model/repairs'
 import {displaced,fallBand,supportField} from '../model/settlement'
 import { stages, type Rock } from '../model/joinery'
 import type {SharedSite} from '../model/sharedSite'
 import { siteField } from '../model/siteField'
 import { clamp,rad,random,type P } from '../model/math'
+import { assemblySeconds, assemblyFrame, assemblyDesign, cutDesign, destructionTime, localTime, stageTime } from './assembly'
+import { boomDesign, batchInk, batchLife, type BoomStage } from '../model/houseStudies'
+import { assemblyMesh } from './assemblyMesh'
 import { boards, installers } from './meshes'
 import type {Handle} from '../model/direct'
 import {anchors,type Anchors} from './anchors'
 import {directEditing} from './direct'
 import {drawVolumes,volumePanel,type Layer,type PlanOverlay} from './volumes'
 import { framing } from './framing'
-import { studyCameras, studyFrame, studyOrbit } from './study'
+import { houseBounds, studyCameras, studyFrame, studyOrbit } from './study'
 import { sequence, sunVector, type Sample } from './sequence'
-import { secondsPerDesign } from '../model/sequence'
+import { ease, secondsPerDesign } from '../model/sequence'
 
 export const paper='#f7f7f5'
 export const views={
@@ -65,7 +69,8 @@ export function gridCamera(primary:HTMLCanvasElement,frameScale=1,panel?:HTMLCan
   const drawStudy=panel&&study&&volumePanel(panel,study.volumes,paired)
   return {primary,camera,controls,frameScale,updatedAt:-1,study,drawStudy}
 }
-export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(id:string)=>void=()=>{},orbit:()=>void=()=>{},stacked=false,comparison?:'cover'|'ao'|'volumes'|'normal'|'phase'|'frame'|'cabins',rig?:ReturnType<typeof gridCamera>) {
+export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(id:string)=>void=()=>{},orbit:()=>void=()=>{},stacked=false,comparison?:'cover'|'ao'|'volumes'|'normal'|'phase'|'frame'|'cabins'|'assembly',rig?:ReturnType<typeof gridCamera>) {
+  const assembling=comparison==='assembly'
   const volumeView=comparison==='volumes'
   const frameOnly=comparison==='frame'
   const phaseView=frameOnly||comparison==='phase'
@@ -135,6 +140,10 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   sc.far=238
   scene.add(sun,sun.target)
   const house=new Group()
+  // Use the normal settlement and rubble simulation only during the ending.
+  // The rest of this view streams fresh cuts from the moving room parameters.
+  const agedHouse=assembling?new Group():house
+  if(assembling)house.add(agedHouse)
   scene.add(house)
   floor.material.visible=!volumeView
   const grove=(p:Placement[])=>landscape(p,models,materials,0)
@@ -182,6 +191,21 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   const chimney=new Group()
   const disposeSmoke=technical?undefined:smokeAt(chimney,new Vector3(),materials.elapsed)
   house.add(stock.group,ornaments.group,chimney)
+  const timberStream=assembling?assemblyMesh(solidMaterial):undefined
+  const glassStream=assembling?assemblyMesh(paneMaterial,true):undefined
+  if(timberStream&&glassStream)house.add(timberStream.mesh,glassStream.mesh)
+  let batchStops:Building[]=[]
+  let repairKeys:Set<string>|undefined
+  let lastBatchDesign:Design|undefined
+  // During cleanup the house no longer needs a fresh cut every frame.
+  // Spend that freed budget on one upcoming endpoint at a time.
+  const upcoming=new Map<Design,Building>()
+  function warmBatch(stops:Design[]){
+    const missing=stops.find(stop=>!upcoming.has(stop))
+    if(missing)upcoming.set(missing,generate(missing,'moving'))
+  }
+  const batchCut=(d:Design)=>upcoming.get(d)??generate(d,'moving')
+  let finalAssembly:Building|undefined,assemblySample=-1,previousCycle=false
   let solid:Mesh|undefined,panes:Mesh|undefined
   let stairs:ReturnType<typeof adaptiveStairs>|undefined
   let design:Design,b:Building,plantKey=''
@@ -218,11 +242,16 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     draw()
   })
   const bookView=()=>!!rig?.study||format!=='wide'&&cover
+  function updateTitle(){
+    if(!title)return
+    title.mesh.visible=cover&&textVisible
+    if(title.mesh.visible)title.resize(canvas.width,canvas.height,format)
+  }
   const resize=()=>{
     const w=Math.max(canvas.clientWidth,1),h=Math.max(canvas.clientHeight,1)
     if(renderer.getPixelRatio()!==devicePixelRatio)renderer.setPixelRatio(devicePixelRatio)
     if(canvas.width!==Math.floor(w*devicePixelRatio)||canvas.height!==Math.floor(h*devicePixelRatio))renderer.setSize(w,h,false)
-    title?.resize(w,h,format)
+    updateTitle()
     if(!primary){draw();return}
     const study=rig?.study&&studyFrame(w,h)
     if(rig)controls.rotateSpeed=rig.study?.paired?2:canvas.parentElement!.clientHeight/(study?.rowHeight??h)
@@ -232,11 +261,13 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       const fitWidth=w/framingData.width,fitHeight=h/framingData.height
       // A fixed gate keeps the portrait camera still through each handoff.
       // Give all three phases the same tighter framing, with room at the sides.
-      baseZoom=phaseView?Math.min(fitWidth*.94,Math.min(h/framingData.width*.845,fitHeight*.98)*1.35*1.14):
+      baseZoom=assembling?Math.min(fitWidth*.84,fitHeight*.84):phaseView?Math.min(fitWidth*.94,Math.min(h/framingData.width*.845,fitHeight*.98)*1.35*1.14):
         study?study.zoom:
         cover&&format==='hero'?w/coverPreset.frame.width:
         bookView()?Math.min(w/10.4,h/11.5):
         common ? Math.min(fitWidth*.845,fitHeight*.98)*1.35 : Math.min(fitWidth,fitHeight)*.929
+      // Keep the four-view comparison registered to its other panels.
+      if(cover&&format==='square'&&!comparison)baseZoom*=1.08
       if(rig)baseZoom*=rig.frameScale
       controls.minZoom=baseZoom*0.22
       controls.maxZoom=baseZoom*9
@@ -252,7 +283,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     const coverFrame=cover&&format==='hero'
     const restore=coverFrame&&az===undefined&&el===undefined
     // Match the Study recording when opening a fresh view or resetting the camera.
-    const [defaultAz,defaultEl]=rig?.study?studyOrbit:bookView()?[12,7]:views.Isometric
+    const [defaultAz,defaultEl]=assembling?[31,23]:rig?.study?studyOrbit:bookView()?[12,7]:views.Isometric
     az??=defaultAz
     el??=defaultEl
     if(motion){motion.view(az,el);return}
@@ -260,6 +291,34 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     adjusting=true
     userView=false
     const box=framing(b,green&&!bookView()&&!comparison?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,!!common)
+    if(assembling&&showTrees&&common?.fixedFrame){
+      // Keep the planted lot registered across cuts, even as the footprint changes.
+      const {y,width,height}=common.fixedFrame
+      box.target.set(0,y,0)
+      box.width=width
+      box.height=height
+    }else if(assembling){
+      // Frame the complete house, even while there is only a floor line.
+      // Share the projection across a whole batch. Changing room sizes
+      // should stay visible instead of triggering a compensating zoom.
+      const size=houseBounds(finalAssembly??b,az*rad,el*rad)
+      for(const model of batchStops){
+        const other=houseBounds(model,az*rad,el*rad)
+        const left=Math.min(size.x-size.width/2,other.x-other.width/2)
+        const right=Math.max(size.x+size.width/2,other.x+other.width/2)
+        const bottom=Math.min(size.y-size.height/2,other.y-other.height/2)
+        const top=Math.max(size.y+size.height/2,other.y+other.height/2)
+        size.x=(left+right)/2
+        size.y=(bottom+top)/2
+        size.width=right-left
+        size.height=top-bottom
+      }
+      const right=new Vector3(Math.cos(az*rad),0,-Math.sin(az*rad))
+      box.target.set(0,3,0).addScaledVector(right,size.x)
+        .addScaledVector(new Vector3().crossVectors(box.from,right),size.y)
+      box.width=size.width+.65
+      box.height=size.height+.45
+    }
     // The wider film crop is expressed in world units and survives any resize.
     if(coverFrame)box.target.fromArray(coverPreset.frame.target)
     // Keep a margin above the study's tallest trees and below its lowest step.
@@ -317,7 +376,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     for(const m of [solid,panes])if(m){m.removeFromParent();m.geometry.dispose()}
 
   }
-  function rebuild(next:Design,reset=false,fixedSite:boolean|'slope'=false,reference?:Design,timelapse?:Plan,site?:SharedSite,model?:Building):Stats {
+  function rebuild(next:Design,reset=false,fixedSite:boolean|'slope'=false,reference?:Design,timelapse?:Plan,site?:SharedSite,model?:Building,stops?:Design[]):Stats {
     // Swapping a grove on the same clearing must preserve the camera crop.
     if(site||common)reset=site?.bounds!==common?.bounds
     if(site?.fixedTrees!==common?.fixedTrees)field=undefined
@@ -341,8 +400,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       draw()
       return {backend,triangles:b.triangles,pieces:b.pieces,time:performance.now()-t}
     }
-    const sharedFilm=!!(site&&timelapse?.clearSeconds)
-    const result=model??(timelapse?generate(restored(next),true,sharedFilm):generate(next))
+    const sharedFilm=!assembling&&!!(site&&timelapse?.clearSeconds)
+    const result=model??(stops?batchCut(stops[0]):assembling?generate(next,true):timelapse?generate(restored(next),true,sharedFilm):generate(next))
     age=undefined
     planOverlay=false
     activePlan=timelapse
@@ -360,12 +419,31 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     remove()
     design=next
     b=result
+    if(assembling){
+      timberStream?.resetLife()
+      lastBatchDesign=stops?.[0]
+      finalAssembly=b
+      batchStops=stops?.slice(1).map(batchCut)??[]
+      upcoming.clear()
+      repairKeys=stops?sharedRepairSites([b,...batchStops].map(cut=>cut.solid)):undefined
+      if(stops)filterRepairs(b)
+      assemblySample=-1
+      agedHouse.visible=false
+      if(!timelapse){
+        // Still cuts don't need to schedule repairs and rubble for each shot.
+        solid=panes=undefined
+        plant(fixedSite,1,0)
+        lighting()
+        if(reset||!framingData||!userView)fit()
+        return {backend,triangles:b.triangles,pieces:b.pieces,time:performance.now()-t}
+      }
+    }
     if(primary)rig?.study?.frameHouse(b)
     burning=false
     solid=boards(b.solid,sharedFilm?siteMaterial:solidMaterial)
     panes=frameOnly?undefined:boards(b.panes,paneMaterial,true)
-    if(solid)house.add(solid)
-    if(panes)house.add(panes)
+    if(solid)agedHouse.add(solid)
+    if(panes)agedHouse.add(panes)
     stock.group.visible=!volumeView
     stock.update(b.rocks)
     if(!frameOnly&&!volumeView)ornaments.update([],b.props)
@@ -374,7 +452,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(b.smoke.length)chimney.position.fromArray(b.smoke[0])
     if(fixedSite!==true)lighting()
     // Editing a room shouldn't move the camera relative to the site.
-    if(reset||!framingData)fit()
+    if(reset||!framingData||assembling&&!userView)fit()
     if(timelapse){
       const plan=timelapse
       const poseFor=sharedFilm?terrainPose(result.layout,result.solid.bearings):undefined
@@ -383,44 +461,10 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
         stairs=adaptiveStairs(result,plan,palette)
         house.add(stairs.group)
       }
-      const ids=new Map(plan.rooms.map((p,i)=>[p.id,i]))
-      const fixtures=plan.rooms.map(({id})=>{
-        const frame=result.layout.frames.get(id)!,field=supportField(frame)
-        return (room:LifeState['rooms'][number],p:P,foot=false)=>displaced(frame,field,room,p,foot)
-      })
       const timber=solid&&agingMesh(solid,b.solid,b,plan,false,frameOnly)
       const windows=panes&&agingMesh(panes,b.panes,b,plan,true)
-      const flue=b.solid.flues.values().next().value
-      const first=flue===undefined?-1:flue===0?0:b.solid.ends[flue-1]
-      const chimneyId=b.solid.ranges.find(r=>r.start<=first&&first<r.start+r.count)?.id
-      // Precompute a resting spot per loose object. Mugs and pails fall in
-      // separate beats and stay among the timbers until the last cleanup.
-      const keepsakes=(frameOnly||volumeView?[]:b.props).map((item,i)=>{
-        const k=ids.get(item.id)!,{direction:d,fall}=plan.rooms[k]
-        const band=fallBand(d,item.p[0],item.p[2])
-        const noise=random(plan.seed,'spill/'+i)
-        const distance=.12+.38*noise(),side=.38*(noise()-.5)
-        const x=item.p[0]+distance*d.dx+side*d.dz
-        const z=item.p[2]+distance*d.dz-side*d.dx
-        const p:P=[x,b.layout.ground(x,z)+.31*item.scale+.028,z]
-        const fallen={...item,p,tilt:1.3+.32*noise(),yaw:item.yaw+3*noise()}
-        const fail=fall&&band<fall.extent?band+4:Infinity
-        return {item,k,fallen,fail,spill:.66+.31*noise(),clear:noise()<.5?.625:.75}
-      })
-      // A footing only moves on a grade change or when its support fails.
-      const pads=b.rocks.map(s=>{
-        const k=ids.get(s.id)!,fall=plan.rooms[k].fall
-        const [x,y,z]=s.p,band=fall?fallBand(fall,x,z):Infinity
-        const fail=fall&&band<fall.extent?band+2:Infinity
-        const buried=b.layout.ground(x,z)-Math.max(.05,s.size[1]-.14)
-        return {k,y,buried,fail,visible:false,rock:{...s,p:[x,y,z] as P}}
-      })
-      const visiblePads:Rock[]=[]
-      let padsDirty=true
-      const fire=technical?undefined:b.interior?.hearth
-      const stoveRoom=fire?ids.get(fire.id)!:-1
+      const details=lifeDetails(result,plan)
       let cleared=-1,regrown=-1,removed=-1
-      ornaments.group.visible=!frameOnly
       age=frame=>{
         lastLife=frame
         const clearing=site?1:frame.clearing
@@ -444,40 +488,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
         }
         timber?.(frame)
         windows?.(frame)
-        const rooms=frame.rooms
-        for(const pad of pads){
-          const room=rooms[pad.k]
-          const visible=room.built>=buildAt.Footings&&frame.removal<1
-          if(pad.visible!==visible){pad.visible=visible;padsDirty=true}
-          if(!visible)continue
-          const p=pad.rock.p
-          const base=room.step>=pad.fail||frame.removal>=.5?pad.buried:pad.y
-          const y=base+groundOffset(p[0],p[2])
-          if(p[1]!==y){p[1]=y;padsDirty=true}
-        }
-        if(padsDirty){
-          visiblePads.length=0
-          for(const pad of pads)if(pad.visible)visiblePads.push(pad.rock)
-          stock.update(visiblePads)
-          padsDirty=false
-        }
-        ornaments.update([],keepsakes.flatMap(({item,k,fallen,fail,spill,clear})=>{
-          const room=rooms[k]
-          if(room.built<buildAt.Details||frame.removal>=clear)return []
-          const tipped=room.step>=fail||room.decay>=spill
-          const p=tipped?[...fallen.p] as P:fixtures[k](room,item.p)
-          if(tipped)p[1]+=groundOffset(p[0],p[2])
-          const prop={...(tipped?fallen:item),p}
-          return [{...prop,tone:1-decayDarkening*.57*clamp((room.decay-.23)/.77)}]
-        }))
-        if(fire){
-          const room=rooms[stoveRoom]
-          burning=room.built>=buildAt.Details&&room.decay<.59
-          if(burning)stoveLight.position.fromArray(fixtures[stoveRoom](room,fire.p))
-        }
-        const lit=chimneyId&&rooms[ids.get(chimneyId)!]
-        chimney.visible=!volumeView&&!!lit&&lit.built>=buildAt.Details&&lit.decay<.47&&!!b.smoke.length
-        if(chimney.visible&&lit)chimney.position.fromArray(fixtures[ids.get(lit.id)!](lit,b.smoke[0]))
+        details(frame)
         draw()
       }
       age(stateAt(plan,0))
@@ -485,6 +496,155 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(solid)setFinish(solid.geometry,b.solid)
     draw()
     return {backend,triangles:b.triangles,pieces:b.pieces,time:performance.now()-t}
+  }
+  // Timelapses bind these once. Parametric playback binds the same fixtures
+  // to the recut frame so they follow its current supports all the way down.
+  function lifeDetails(b:Building,plan:Plan){
+    const ids=new Map(plan.rooms.map((p,i)=>[p.id,i]))
+    const fixtures=plan.rooms.map(({id})=>{
+      const frame=b.layout.frames.get(id)!,field=supportField(frame)
+      return (room:LifeState['rooms'][number],p:P,foot=false)=>displaced(frame,field,room,p,foot)
+    })
+    const flue=b.solid.flues.values().next().value
+    const first=flue===undefined?-1:flue===0?0:b.solid.ends[flue-1]
+    const chimneyId=b.solid.ranges.find(r=>r.start<=first&&first<r.start+r.count)?.id
+    // Precompute a resting spot per loose object. Mugs and pails fall in
+    // separate beats and stay among the timbers until the last cleanup.
+    const keepsakes=(frameOnly||volumeView?[]:b.props).map((item,i)=>{
+      const k=ids.get(item.id)!,{direction:d,fall}=plan.rooms[k]
+      const band=fallBand(d,item.p[0],item.p[2])
+      const noise=random(plan.seed,'spill/'+i)
+      const distance=.12+.38*noise(),side=.38*(noise()-.5)
+      const x=item.p[0]+distance*d.dx+side*d.dz
+      const z=item.p[2]+distance*d.dz-side*d.dx
+      const p:P=[x,b.layout.ground(x,z)+.31*item.scale+.028,z]
+      const fallen={...item,p,tilt:1.3+.32*noise(),yaw:item.yaw+3*noise()}
+      const fail=fall&&band<fall.extent?band+4:Infinity
+      return {item,k,fallen,fail,spill:.66+.31*noise(),clear:noise()<.5?.625:.75}
+    })
+    // A footing only moves on a grade change or when its support fails.
+    const pads=b.rocks.map(s=>{
+      const k=ids.get(s.id)!,fall=plan.rooms[k].fall
+      const [x,y,z]=s.p,band=fall?fallBand(fall,x,z):Infinity
+      const fail=fall&&band<fall.extent?band+2:Infinity
+      const buried=b.layout.ground(x,z)-Math.max(.05,s.size[1]-.14)
+      return {k,y,buried,fail,visible:false,rock:{...s,p:[x,y,z] as P}}
+    })
+    const visiblePads:Rock[]=[]
+    let padsDirty=true
+    const fire=technical?undefined:b.interior?.hearth
+    const stoveRoom=fire?ids.get(fire.id)!:-1
+    ornaments.group.visible=!frameOnly
+    return (frame:LifeState)=>{
+      const rooms=frame.rooms
+      for(const pad of pads){
+        const room=rooms[pad.k]
+        const visible=room.built>=buildAt.Footings&&frame.removal<1
+        if(pad.visible!==visible){pad.visible=visible;padsDirty=true}
+        if(!visible)continue
+        const p=pad.rock.p
+        const base=room.step>=pad.fail||frame.removal>=.5?pad.buried:pad.y
+        const y=base+groundOffset(p[0],p[2])
+        if(assembling&&!plan.clearSeconds){
+          const scale=ease(room.built,buildAt.Footings,buildAt.bracing)
+          if(scale<1)pad.rock.size=pad.rock.size.map(v=>v*scale) as P
+        }
+        if(p[1]!==y){p[1]=y;padsDirty=true}
+      }
+      if(padsDirty||assembling){
+        visiblePads.length=0
+        for(const pad of pads)if(pad.visible)visiblePads.push(pad.rock)
+        stock.update(visiblePads)
+        padsDirty=false
+      }
+      ornaments.update([],keepsakes.flatMap(({item,k,fallen,fail,spill,clear})=>{
+        const room=rooms[k]
+        if(room.built<buildAt.Details||frame.removal>=clear)return []
+        const tipped=room.step>=fail||room.decay>=spill
+        const p=tipped?[...fallen.p] as P:fixtures[k](room,item.p)
+        if(tipped)p[1]+=groundOffset(p[0],p[2])
+        const prop={...(tipped?fallen:item),p}
+        return [{...prop,tone:1-decayDarkening*.57*clamp((room.decay-.23)/.77)}]
+      }))
+      burning=false
+      if(fire){
+        const room=rooms[stoveRoom]
+        burning=room.built>=buildAt.Details&&room.decay<.59
+        if(burning)stoveLight.position.fromArray(fixtures[stoveRoom](room,fire.p))
+      }
+      const lit=chimneyId&&rooms[ids.get(chimneyId)!]
+      chimney.visible=!volumeView&&!!lit&&lit.built>=buildAt.Details&&lit.decay<.47&&!!b.smoke.length
+      if(chimney.visible&&lit)chimney.position.fromArray(fixtures[ids.get(lit.id)!](lit,b.smoke[0]))
+    }
+  }
+  function seekAssembly(elapsed:number,cycle:boolean){
+    if(!timberStream||!glassStream||!finalAssembly||!activePlan||!age)return
+    const {seconds,buildTime,overlay,destruction}=assemblyFrame(elapsed,cycle,finalAssembly.layout.active.length)
+    planOverlay=overlay
+    agedHouse.visible=destruction
+    if(destruction){
+      assemblySample=-1
+      b=finalAssembly
+      timberStream.mesh.visible=glassStream.mesh.visible=false
+      age(stateAt(activePlan,destructionTime(activePlan,elapsed)))
+      return
+    }
+    if(seconds===assemblySample&&cycle===previousCycle){draw();return}
+    assemblySample=seconds
+    previousCycle=cycle
+    if(lastLife?.regrowth||lastLife?.removal)plant(true,1,0)
+    lastLife=undefined
+    paintAssembly(assemblyDesign(design,seconds),buildTime)
+  }
+  function showAssemblyCut(rooms:number){
+    planOverlay=assemblyFrame(assemblySeconds,false).overlay
+    paintAssembly(cutDesign(design,rooms),Infinity)
+  }
+  function showBoom(stage:BoomStage){
+    planOverlay={seconds:assemblySeconds,opacity:.45,wallsOnly:stage==='walls'}
+    paintAssembly(boomDesign(design,stage),Infinity,stage)
+  }
+  function filterRepairs(model:Building){
+    const keys=repairKeys
+    if(keys)model.solid.repairSites=model.solid.repairSites?.filter(s=>keys.has(s.key))
+  }
+  function morphHouse(current:Design,age?:number,reshape=false){
+    planOverlay={seconds:assemblySeconds,opacity:.45*(age===undefined?1:batchInk(age))}
+    if(age===undefined){paintAssembly(current,Infinity);return}
+    if(!timberStream||!glassStream)return
+    // A manual edit at fixed age replaces the house, so its rubble must
+    // come from this shape alone. Playback keeps the original landing poses.
+    if(reshape)timberStream.resetLife()
+    // Reuse the prepared foundation and the last collapsed cut.
+    if(!b||lastBatchDesign!==current){
+      b=generate(current,'moving')
+      filterRepairs(b)
+      lastBatchDesign=current
+    }
+    const {plan,frame}=batchLife(current,b.layout,age)
+    activePlan=plan
+    lastLife=frame
+    timberStream.updateLife(b,plan,frame)
+    glassStream.updateLife(b,plan,frame)
+    lifeDetails(b,plan)(frame)
+    draw()
+  }
+  function paintAssembly(current:Design,buildTime:number,stage?:BoomStage){
+    if(!timberStream||!glassStream||!finalAssembly)return
+    lastLife=undefined
+    b=current===design?finalAssembly:generate(current,true,false,stage)
+    const times=new Map(b.layout.active.map((f,i)=>[f.region.id,localTime(buildTime,i)]))
+    timberStream.update(b.solid,times)
+    glassStream.update(b.panes,times)
+    stock.update(b.rocks)
+    const ready=(id:string)=>(times.get(id)??-1)>=stageTime.Details
+    ornaments.update([],b.props.filter(p=>ready(p.id)))
+    const fire=b.interior?.hearth
+    burning=!!fire&&ready(fire.id)
+    if(fire&&burning)stoveLight.position.fromArray(fire.p)
+    chimney.visible=b.smoke.length>0&&buildTime>=2.3
+    if(chimney.visible)chimney.position.fromArray(b.smoke[0])
+    draw()
   }
   function reveal(step:number){
     through=step
@@ -629,10 +789,11 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   let inspection:{pick:(h?:Handle)=>void;place:(pins:Anchors)=>void;selected?:Handle}|undefined
   let lastInspection:typeof inspection,projected:Building|undefined
   const lastView=camera.matrixWorld.clone(),lastProjection=camera.projectionMatrix.clone()
-  let planOverlay:PlanOverlay=false,showDefinitions=false,showSeams=false,definitions:HTMLCanvasElement|undefined
+  let planOverlay:PlanOverlay=false,volumeWires=true,showDefinitions=false,definitions:HTMLCanvasElement|undefined
   function drawDefinitions(){
-    const rooms=showDefinitions||planOverlay
-    if((!rooms&&!showSeams)||!b||motion){
+    const overlay=assembling&&(!volumeWires||(typeof planOverlay==='object'&&planOverlay.opacity===0))?false:planOverlay
+    const rooms=showDefinitions||overlay
+    if(!rooms||!b||motion){
       if(definitions)definitions.hidden=true
       return
     }
@@ -652,7 +813,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     css.top=canvas.offsetTop+'px'
     css.width=canvas.clientWidth+'px'
     css.height=canvas.clientHeight+'px'
-    drawVolumes(definitions,lens,b,rooms?'Rooms':'Off',house.matrixWorld,lastLife,activePlan?.seed,showSeams,volumeView||planOverlay===true,planOverlay)
+    drawVolumes(definitions,lens,b,'Rooms',house.matrixWorld,lastLife,activePlan?.seed,clay&&!volumeView,volumeView||overlay===true,overlay)
   }
   let inkVisible=false
   function tintFill(){
@@ -675,23 +836,25 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       indirect.render(clay?'ao':lightMode,cover,clay)
     }else renderer.render(scene,lens)
   }
+  // A change of house does not reset or retime the wind in a shared grove.
+  const windStrength=()=>assembling&&common?.fixedTrees?common.reference.lot.wind:design.lot.wind
   function render(now:number,force=false) {
     if(rig?.study&&(primary||rig.study.paired))rig.study.sync(solid?.geometry.boundingBox?.max.y??0,rig.study.trees)
     const t=materials.elapsed.value
-    materials.breeze.value=(motion?.current().sample.params.wind??design.lot.wind)*(2.65+0.53*Math.sin(t*0.93)+0.27*Math.sin(t*1.76))
+    materials.breeze.value=(motion?.current().sample.params.wind??windStrength())*(2.65+0.53*Math.sin(t*0.93)+0.27*Math.sin(t*1.76))
     const flame=burning?.93+.065*Math.sin(t*5.1)+.043*Math.sin(t*11.43+Math.cos(t*4))+.036*Math.cos(t*19.2):0
     stoveLight.intensity=flame*2.6*stovePower
     ember.value=flame*Math.sqrt(stovePower)
-    if(probe&&!clay&&(motion?.current().glazed??panes?.visible) && (force||lastProbe===-Infinity||showTrees&&now-lastProbe>(phaseView?125:mobile?80:40))){
+    if(probe&&!clay&&(motion?.current().glazed??(agedHouse.visible?panes?.visible:glassStream?.mesh.visible)) && (force||lastProbe===-Infinity||showTrees&&now-lastProbe>(phaseView?125:mobile?80:40))){
       probe?.capture(renderer,lens)
       lastProbe=now
     }
     if(volumeView){
-      breakdown??=makeBreakdown(undefined,true)
+      breakdown??=makeBreakdown(background,'lines')
       breakdown.render(scene,renderer.getPixelRatio(),()=>renderer.render(scene,lens))
     }else if(clay||wireframe||planOverlay===true){
-      breakdown??=makeBreakdown(comparison==='ao'?paperColor:undefined)
-      breakdown.render(scene,renderer.getPixelRatio()*(planOverlay?1.5:1),drawScene,wireframe||planOverlay===true,clay)
+      breakdown??=makeBreakdown(background,comparison==='ao'?'paper':'lit')
+      breakdown.render(scene,renderer.getPixelRatio()*(planOverlay&&!assembling?1.5:1),drawScene,wireframe||planOverlay===true,clay)
     }else drawScene()
     drawDefinitions()
     if(primary&&b)rig?.drawStudy?.(b,house.matrixWorld)
@@ -718,6 +881,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     const dt=last?Math.max(0,now-last)*.001*simulationSpeed:0
     last=now
     if((!b&&!motion)||document.hidden||!canvas.clientWidth)return
+    if(renderer.getPixelRatio()!==devicePixelRatio)resize()
     // Render callbacks can arrive in any order. Move the shared camera
     // once before the first draw at this timestamp, including damping.
     if(!rig||rig.updatedAt!==now){
@@ -726,7 +890,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     }
     if(motion){if(dt)motion.tick(dt)}
     else if(playing&&dt&&!volumeView){
-      materials.elapsed.value+=1.6*dt*design.lot.wind
+      materials.elapsed.value+=1.6*dt*windStrength()
       dirty=Math.max(dirty,1)
     }
     if(dirty){
@@ -774,6 +938,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     remove()
     disposeSmoke?.();stock.dispose();ornaments.dispose()
     yard?.dispose();probe?.dispose();installer.dispose()
+    timberStream?.mesh.geometry.dispose()
+    glassStream?.mesh.geometry.dispose()
     solidMaterial.dispose();siteMaterial.dispose();paneMaterial.dispose()
     plane.dispose();floor.material.dispose();grade.material.dispose()
     sun.shadow.dispose();assets.dispose()
@@ -784,7 +950,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   resize()
   raf=requestAnimationFrame(frame)
   return {
-    rebuild,fit,recenter,suspend,backend,emphasize,reveal,animate,edit:direct.edit,
+    rebuild,seekAssembly,showAssemblyCut,showBoom,morphHouse,warmBatch,fit,recenter,suspend,backend,emphasize,reveal,animate,edit:direct.edit,
     inspect(next?:typeof inspection){
       inspection=next
       direct.inspect(next?.pick,next?.selected)
@@ -802,9 +968,9 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     thumbnail(callback:(el:HTMLCanvasElement)=>void){thumb=callback;draw()},
     play(v:boolean){playing=v;draw()},
     get simulationSpeed(){return simulationSpeed},
-    backdrop(settings:Paper,print=false,wire=false,studio=false,volumes=false,seams=false){
-      showSeams=studio&&seams
-      showDefinitions=studio&&volumes
+    backdrop(settings:Paper,print=false,wire=false,studio=false,volumes=false){
+      volumeWires=volumes
+      showDefinitions=!assembling&&studio&&volumes
       wireframe=wire
       clay=studio
       tintFill()
@@ -827,7 +993,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       ramp.value.set(settings.bottomY,1/Math.max(.001,settings.topY-settings.bottomY),
         settings.fade?settings.bottomOpacity/100:0,settings.fade?settings.topOpacity/100:0)
       background.set(settings.background)
-      if(title)title.mesh.visible=cover&&textVisible
+      updateTitle()
       if(wasBook!==bookView()&&b)fit()
       sun.intensity=2*Math.PI*settings.sun/100
       windowLight.intensity=Math.PI*settings.fill/100
@@ -850,7 +1016,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     lettering(visible:boolean){
       textVisible=visible
       if(!title)return
-      title.mesh.visible=cover&&textVisible
+      updateTitle()
       draw()
     },
     coverFormat(next:string){
@@ -867,7 +1033,9 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       draw()
     },
     trees(visible:boolean){
+      const reframe=visible!==showTrees&&common?.fixedFrame&&!userView
       showTrees=visible
+      if(reframe)fit()
       if(primary&&rig?.study)rig.study.trees=visible
       if(yard)yard.trees.visible=visible
       probe?.trees(visible)

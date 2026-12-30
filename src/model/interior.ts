@@ -155,7 +155,10 @@ function tend(room:Room,hearth?:Hearth){
 }
 
 export function furnish(carpenters:Carpenter[]){
-  const rooms=carpenters.filter(c=>c.r.roof!=='none'&&(c.r.cladding!=='open'||c.r.roof==='pyramid'))
+  // A roof over posts is still outdoors. The low-walled pyramid is
+  // enclosed by the roof itself. Exterior fittings are placed separately.
+  const rooms=carpenters.filter(({r})=>r.roof!=='none'&&r.cladding!=='frame'&&
+    (r.cladding!=='open'||r.roof==='pyramid'))
     .map(survey).filter(room=>room.ceiling(room.center)>1.23)
   const area=(r:Room)=>r.c.r.span*r.c.r.depth
   rooms.sort((a,b)=>area(b)-area(a))

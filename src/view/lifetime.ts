@@ -1,9 +1,11 @@
 import {BufferAttribute,DynamicDrawUsage,Quaternion,Vector3,type Mesh} from 'three/webgpu'
-import {present,schedule,type Piece,type Plan,type LifeState} from '../model/lifetime'
+import {buildAt,present,schedule,type Piece,type Plan,type LifeState} from '../model/lifetime'
+import {batchClearAt} from '../model/houseStudies'
 import {sagProfile} from '../model/roofSurface'
 import {floorClearance,supportField} from '../model/settlement'
 import {planRepairs} from '../model/repairs'
 import {clamp,lerp,random,hash} from '../model/math'
+import {ease} from '../model/sequence'
 import type {Building} from '../model/generate'
 import {decayDarkening,woodWear} from './finish'
 import type {Batch} from '../model/joinery'
@@ -27,7 +29,7 @@ export function tipPoint(out:{[index:number]:number},i:number,x:number,y:number,
 // A collapsed house leaves its real boards on site. Turn each timber onto
 // its widest face, keep the floor together and stack the roof over the walls.
 // Without site clearance we only need the pieces in a failing bay.
-function fallenStock(b:Building,batch:Batch,parts:Piece[],plan:Plan){
+function fallenStock(b:Building,batch:Batch,parts:Piece[],plan:Plan,live?:LifeState){
   const xyz=batch.position,normal=batch.normal
   const points=xyz.slice(),normals=normal.slice()
   const [dx,,dz]=b.layout.gradient
@@ -43,6 +45,8 @@ function fallenStock(b:Building,batch:Batch,parts:Piece[],plan:Plan){
       p={...p,end:parts[index].end}
     }
     if(p.tarp||p.roofTarp)continue
+    const room=live?.rooms[p.room]
+    if(room&&(p.lost===0||room.step<p.fallAt&&room.decay<p.spillAt))continue
     if(!Number.isFinite(p.fallAt)&&(!plan.clearSeconds||p.lost<=1))continue
     if(p.footprint){
       // Keep every sill end on its original plan. Bed the ring in the grade
@@ -63,7 +67,6 @@ function fallenStock(b:Building,batch:Batch,parts:Piece[],plan:Plan){
       continue
     }
     const fall=plan.rooms[p.room].direction
-    const noise=random(plan.seed,'fall/'+p.start)
     mid.set(0,0,0)
     let largest=-1
     for(let i=p.start*3;i<p.end*3;i+=9){
@@ -75,6 +78,10 @@ function fallenStock(b:Building,batch:Batch,parts:Piece[],plan:Plan){
       if(area>largest){largest=area;face.fromArray(normal,i)}
     }
     mid.divideScalar(p.end-p.start)
+    // A new window cut can renumber every board. Keep the scatter on the
+    // moving timber instead of reseeding it from the current vertex offset.
+    let phase=mid.x*2.1+mid.z*3.5+mid.y*2.7
+    const noise=live?()=>.5+.5*Math.sin(phase+=2.4):random(plan.seed,'fall/'+p.start)
     // A wide end cap or a clipped bevel can be the biggest surviving
     // triangle. Check the depth of the whole piece along that normal
     // before treating it as a resting face.
@@ -130,15 +137,69 @@ function fallenStock(b:Building,batch:Batch,parts:Piece[],plan:Plan){
 
 // Build a single stock list. Keep coordinates in the generator untouched so
 // scrubbing, replay and jumping between rooms never accumulate deformation.
-export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false,frameOnly=false){
-  const g=mesh.geometry
+type LivePose={frame:LifeState;reserve:(vertices:number)=>void;roof?:ReturnType<typeof movingRoof>}
+
+// The standing house is recut every frame. A board that has detached belongs
+// to the ground now. Keep its actual landing triangles, including clipped ends,
+// even if a later change in pitch removes the entire course from the roof.
+export function movingRoof(){
+  type Board={xyz:Float32Array;normal:Float32Array;surface:Float32Array;edges:Uint8Array;until:number}
+  const gone=new Set<string>(),debris:Board[]=[]
+  let seed:number|undefined,previous=-1,vertices=0
+  function reset(){
+    gone.clear()
+    debris.length=vertices=0
+    previous=-1
+  }
+  function prepare(plan:Plan,frame:LifeState,batch:Batch,parts:Piece[]){
+    const room=frame.rooms[0]
+    const age=room.built+room.age+frame.removal
+    if(plan.seed!==seed||age<previous)reset()
+    previous=age
+    seed=plan.seed
+    if(!batch.roofKeys)return
+    for(const [i,key] of batch.roofKeys){
+      const p=parts[i]
+      if(p.tarp||p.roofTarp)continue
+      if(gone.has(key))p.lost=0
+      else if(frame.rooms[p.room].decay>=p.lost)gone.add(key)
+    }
+  }
+  function land(frame:LifeState,batch:Batch,parts:Piece[],rubble:ReturnType<typeof fallenStock>){
+    if(!batch.roofKeys)return
+    for(const [i,key] of batch.roofKeys){
+      const p=parts[i],room=frame.rooms[p.room]
+      if(room.step<p.fallAt||p.tarp||p.roofTarp||!present(p,room))continue
+      const a=p.start*3,b=p.end*3
+      const surface=batch.surface.slice(a,b)
+      const wear=woodWear(room.decay)
+      for(let k=0;k<surface.length;k+=3){
+        const timber=surface[k+1]===0&&surface[k+2]>.75
+        surface[k]*=1-decayDarkening*(timber?.87*wear:.06*room.decay)
+      }
+      debris.push({xyz:rubble.points.slice(a,b),normal:rubble.normals.slice(a,b),surface,
+        edges:batch.edgeMask.slice(p.start/3,p.end/3),until:batchClearAt(p)})
+      vertices+=p.end-p.start
+      gone.add(key)
+      p.lost=0
+    }
+  }
+  return {reset,prepare,land,debris,get vertices(){return vertices}}
+}
+
+export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false,frameOnly=false,live?:LivePose){
   mesh.frustumCulled=false
-  const parts=schedule(batch,b,plan,glass)
+  const parts=schedule(batch,b,plan,glass,live?.frame)
+  const roof=live?.roof
+  if(roof)roof.prepare(plan,live.frame,batch,parts)
   const original=parts.length
-  const rubble=!glass&&(plan.clearSeconds||plan.rooms.some(r=>r.fall))?fallenStock(b,batch,parts,plan):undefined
+  const falling=live?live.frame.rooms.some(r=>r.step>=2):plan.clearSeconds||plan.rooms.some(r=>r.fall)
+  const rubble=!glass&&falling?fallenStock(b,batch,parts,plan,live?.frame):undefined
+  if(roof&&rubble)roof.land(live.frame,batch,parts,rubble)
   // Append a few repair planks to the same draw. Their host boards remain
   // intact. Losing the host removes its patch in the very same frame.
-  const repairs=glass||frameOnly?[]:planRepairs(batch,parts,plan)
+  const occupied=!live||live.frame.rooms.some(r=>r.decay>0&&!r.collapse)
+  const repairs=glass||frameOnly||!occupied?[]:planRepairs(batch,parts,plan)
   // Select after scheduling so hidden boards still affect the real collapse
   // and the remaining beams keep their original ages and support failures.
   const framing=frameOnly?parts.map((p,i)=>
@@ -159,29 +220,39 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
     return data
   }
   const xyz=extend('position'),finish=extend('surface')
-  if(repairs.length)g.setIndex(new BufferAttribute(count>=65535?new Uint32Array(count):new Uint16Array(count),1))
-  if(repairs.length){
-    const masks=new Uint8Array(count/3)
+  live?.reserve(count+(roof?.vertices??0))
+  const g=mesh.geometry
+  if(!live&&repairs.length)g.setIndex(new BufferAttribute(count>=65535?new Uint32Array(count):new Uint16Array(count),1))
+  if(live||repairs.length){
+    const masks:Uint8Array=live?g.userData.edgeMask:new Uint8Array(count/3)
     masks.set(batch.edgeMask)
     repairs.forEach((p,i)=>masks.set(p.edgeMask,parts[original+i].start/3))
     g.userData.edgeMask=masks
   }
   const index=g.index!
-  const pos=new BufferAttribute(xyz.slice(),3).setUsage(DynamicDrawUsage)
-  const surface=new BufferAttribute(finish.slice(),3).setUsage(DynamicDrawUsage)
-  g.setAttribute('position',pos)
-  g.setAttribute('_surface',surface)
+  const attribute=(name:string,data:Float32Array)=>{
+    if(live){
+      const a=g.getAttribute(name) as BufferAttribute
+      a.array.set(data)
+      return a
+    }
+    const a=new BufferAttribute(data.slice(),3).setUsage(DynamicDrawUsage)
+    g.setAttribute(name,a)
+    return a
+  }
+  const pos=attribute('position',xyz)
+  const surface=attribute('_surface',finish)
   index.setUsage(DynamicDrawUsage)
-  const normals=rubble?new BufferAttribute(extend('normal').slice(),3).setUsage(DynamicDrawUsage):undefined
-  if(normals)g.setAttribute('normal',normals)
-  else if(repairs.length)g.setAttribute('normal',new BufferAttribute(extend('normal'),3))
+  const normals=live||rubble?attribute('normal',extend('normal')):undefined
+  if(!normals&&repairs.length)g.setAttribute('normal',new BufferAttribute(extend('normal'),3))
 
   // Bind each vertex to two adjacent supports and the room center once.
   // The same weights drive the framing, skin, panes and repairs at each beat.
   const edge=new Uint8Array(count),weights=new Float32Array(count*3)
   const flex=new Float32Array(count),wash=new Float32Array(count)
   const floorMin=new Float32Array(count),ground=b.layout.ground
-  const height=plan.clearSeconds&&!glass?new Float32Array(count):undefined
+  const folding=live?.frame.rooms.some(r=>!Number.isInteger(r.step))
+  const height=folding||plan.clearSeconds&&!glass?new Float32Array(count):undefined
   // A zero anchor rides with the floor. A one follows the ground even
   // after the structure has gone. Upload only when a piece changes state.
   const pin=!glass&&plan.clearSeconds?new Float32Array(count):undefined
@@ -189,8 +260,21 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
   const scars=plan.rooms.map(({id})=>random(hash(plan.seed,id))()*Math.PI*2)
   for(const [pieceIndex,p] of parts.entries()){
     if(framing&&!framing[pieceIndex])continue
+    if(live){
+      const room=live.frame.rooms[p.room]
+      if(!present(p,room))continue
+      if(room.step>=p.fallAt||room.decay>=p.spillAt){
+        // Fallen stock no longer needs to bind to the moving wall supports.
+        for(let i=p.start*3;i<p.end*3;i+=3){
+          const x=xyz[i],y=xyz[i+1],z=xyz[i+2]
+          wash[i/3]=.16+.13*(1-clamp((y-ground(x,z))/3.8,0,1.65))+.055*Math.sin(z*4+x*.65)
+        }
+        continue
+      }
+    }
     const {id}=plan.rooms[p.room],field=fields[p.room]
     const frame=b.layout.frames.get(id)!,r=frame.region
+    const inv=frame.inverse.elements
     const board=batch.decking.has(pieceIndex)||(p.stage==='Floors'&&!batch.joists.has(pieceIndex)&&
       !batch.rails.has(pieceIndex)&&!batch.braces.has(pieceIndex))
     // A pile sinks intact, even when splayed. Bind the entire timber to
@@ -206,7 +290,11 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
     }
     for(let i=p.start*3;i<p.end*3;i+=3){
       const x=xyz[i],y=xyz[i+1],z=xyz[i+2],k=i/3
-      const [u,h,v]=frame.toLocal([x,y,z])
+      // Same inverse transform as frame.toLocal without a pair of temporary
+      // point arrays per vertex on every moving cut.
+      const u=inv[0]*x+inv[4]*y+inv[8]*z+inv[12]
+      const h=inv[1]*x+inv[5]*y+inv[9]*z+inv[13]
+      const v=inv[2]*x+inv[6]*y+inv[10]*z+inv[14]
       if(pin){
         if(anchor&&top-low>.08){
           // Keep both end faces intact when a short post becomes tall.
@@ -258,7 +346,7 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
       const heights=loads.map(({height},k)=>fall&&fall.bands[k]<fall.extent?0:Math.max(0,height-corners[k].drop))
       return {heights,mid:heights.reduce((sum,h)=>sum+h,0)/heights.length}
     }):undefined
-    let maskChanged=first,moved=false,aged=false,turned=false,landed=false
+    let maskChanged=first||!!roof?.debris.length,moved=false,aged=false,turned=false,landed=false
     first=false
     for(let j=0;j<parts.length;j++){
       if(framing&&!framing[j])continue
@@ -266,7 +354,8 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
       const patch=j>=original?repairs[j-original]:undefined
       const down=room.step>=p.fallAt||room.decay>=p.spillAt
       const collapse=down||removal>=(p.roof?.25:.5)
-      const visible=Number(removal<p.clearAt&&(!patch||complete&&!collapse&&room.decay>=patch.at)&&present(p,room))
+      const until=live&&removal?batchClearAt(p):p.clearAt
+      const visible=Number(removal<until&&(!patch||complete&&!collapse&&room.decay>=patch.at)&&present(p,room))
       if(shown[j]!==visible){shown[j]=visible;maskChanged=true}
       if(!visible)continue
       const {decay,settle,sag,failure,corners,center}=room
@@ -297,7 +386,8 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
         }else{
           const offset=patched?p.patchOffset:undefined
           const bend=p.stage==='Roof'?sag:settle+3*failure
-          const tip=height&&!p.base&&removal>=(p.roof?.125:.25)
+          const tippingWall=folding&&!p.roof&&!p.base&&p.fallAt-room.step===.5
+          const tip=height&&!p.base&&(tippingWall||removal>=(p.roof?.125:.25))
           const {direction:d}=room
           for(let i=p.start*3;i<p.end*3;i+=3){
             const k=i/3,left=corners[edge[k]],right=corners[(edge[k]+1)%corners.length]
@@ -311,6 +401,13 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
               // drops first, then posts and siding pivot about the sill.
               tipPoint(pos.array,i,xyz[i],y,xyz[i+2],height[k],d,p.roof,clamp(c),removal,ground)
             }
+          }
+        }
+        if(live&&p.born===buildAt.Footings&&room.built<buildAt.bracing){
+          const rise=ease(room.built,buildAt.Footings,buildAt.bracing)
+          for(let i=p.start*3;i<p.end*3;i+=3){
+            const grade=ground(pos.array[i],pos.array[i+2])
+            pos.array[i+1]=lerp(grade,pos.array[i+1],rise)
           }
         }
         lastSettlement[j]=pose
@@ -344,14 +441,28 @@ export function agingMesh(mesh:Mesh,batch:Batch,b:Building,plan:Plan,glass=false
     if(aged)surface.needsUpdate=true
     if(turned&&normals)normals.needsUpdate=true
     if(maskChanged){
-      let count=0
+      let drawn=0
       for(let j=0;j<parts.length;j++)if(shown[j]){
         const {start,end}=parts[j]
-        for(let i=start;i<end;i++)index.array[count++]=i
+        for(let i=start;i<end;i++)index.array[drawn++]=i
+      }
+      if(roof&&normals){
+        let offset=count
+        for(const board of roof.debris){
+          const end=offset+board.xyz.length/3
+          if(removal<board.until){
+            pos.array.set(board.xyz,offset*3)
+            normals.array.set(board.normal,offset*3)
+            surface.array.set(board.surface,offset*3)
+            g.userData.edgeMask.set(board.edges,offset/3)
+            for(let i=offset;i<end;i++)index.array[drawn++]=i
+          }
+          offset=end
+        }
       }
       index.needsUpdate=true
-      g.setDrawRange(0,count)
-      mesh.visible=count>0
+      g.setDrawRange(0,drawn)
+      mesh.visible=drawn>0
     }
   }
 }

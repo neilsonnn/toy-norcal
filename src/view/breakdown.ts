@@ -1,14 +1,13 @@
 import {
   AdditiveBlending, BoxGeometry, BufferAttribute, Mesh, MeshBasicNodeMaterial, MeshStandardNodeMaterial, ShadowNodeMaterial,
-  type Material, type Scene, type Node,
+  type Color, type Material, type Scene,
 } from 'three/webgpu'
 import {attribute,dFdx,dFdy,output,uniform,uv,vec3,vec4} from 'three/tsl'
 
 // Barycentric coordinates at each original triangle corner. For an internal
 // diagonal the opposite coordinate stays at one across the whole triangle.
 // The animation edits only the index list and positions, never these labels.
-export function faceCoordinates(masks:Uint8Array){
-  const values=new Uint8Array(masks.length*12)
+export function writeFaceCoordinates(masks:Uint8Array,values:Uint8Array){
   for(let i=0;i<masks.length;i++){
     const mask=masks[i]
     for(let v=0;v<3;v++){
@@ -17,10 +16,16 @@ export function faceCoordinates(masks:Uint8Array){
         values[base+edge]=edge===v||!(mask&(1<<edge))?255:0
     }
   }
+}
+export function faceCoordinates(masks:Uint8Array){
+  const values=new Uint8Array(masks.length*12)
+  writeFaceCoordinates(masks,values)
   return new BufferAttribute(values,4,true)
 }
 
-export function makeBreakdown(paper?:Node,linesOnly=false){
+export function makeBreakdown(background:Color,mode:'lit'|'paper'|'lines'='lit'){
+  const linesOnly=mode==='lines'
+  const paper=mode==='paper'?uniform(background):undefined
   const density=uniform(1)
   const edge=attribute('_faceEdge','vec4').xyz
   // Convert distances to screen pixels after all wind, slope and collapse
@@ -72,8 +77,11 @@ export function makeBreakdown(paper?:Node,linesOnly=false){
               variant.outputNode=vec4(vec3(paper).mul(output.a.oneMinus()),1)
             }else{
               variant=new MeshStandardNodeMaterial({
-                color:0xf4f2ed,roughness:1,metalness:0,side:base.side,fog:false,
+                roughness:1,metalness:0,side:base.side,fog:false,
               })
+              // Share the live ground color so cached materials follow every
+              // change of paper. The sun, fill and AO still model the form.
+              variant.color=background
             }
             variant.positionNode=base.positionNode??null
             if(base.blending===AdditiveBlending)variant.visible=false

@@ -1,3 +1,4 @@
+import type { BoomStage } from './houseStudies'
 import { furnish } from './interior'
 import { studyFor } from './heroes'
 import { type Design } from './recipe'
@@ -12,19 +13,27 @@ import { raiseRoof } from './roof'
 import { joinRoofs } from './roofSeams'
 import { Spatial } from './spatial'
 import { finish } from './details'
+import { clamp,mix,type P } from './math'
+import { roofAt } from './profile'
 
 /** Pure, deterministic evaluation. No DOM, renderer, date or global RNG.
  * Socket resolution must precede stock cutting so footing lengths are known. */
-export function generate(recipe:Design,timelapse=false,adaptive=false) {
+export function generate(recipe:Design,timelapse:boolean|'moving'=false,adaptive=false,stage?:BoomStage) {
+  const finished=!stage||stage==='windows',roofed=stage!=='walls'
   const hero=studyFor(recipe)
   const layout=resolve(recipe)
   const out=output()
   out.solid.adaptive=adaptive
+  if(timelapse==='moving'){
+    out.solid.repairSites=[]
+    out.solid.roofKeys=new Map()
+  }
   const space=new Spatial(layout)
   for(const f of layout.active)f.entry=fitEntry(f,space)
   const joints=connections(layout,space)
   const rooms=layout.active.map(frame=>{
-    const c=new Carpenter(out,layout,frame,recipe.seed,space,timelapse)
+    const c=new Carpenter(out,layout,frame,recipe.seed,space,!!timelapse)
+    c.roofGlass=finished
     c.passages=joints.get(frame.region.id)??[]
     const door=frame.entry!
     space.traffic(frame,door,c.passages)
@@ -34,16 +43,26 @@ export function generate(recipe:Design,timelapse=false,adaptive=false) {
   for(const {c,door} of rooms){
     floors(c)
     raiseWalls(c,door)
-    if(!hero?.roof?.(c))raiseRoof(c)
-    porch(c,door)
+    if(roofed&&!hero?.roof?.(c))raiseRoof(c)
+    if(finished||stage==='door')porch(c,door)
   }
-  const seams=joinRoofs(rooms)
-  for(const {c,door} of rooms){
+  const seams=roofed?joinRoofs(rooms):[]
+  if(finished)for(const {c,door} of rooms){
     finish(c,door)
-    hero?.finish(c)
+    if(!hero)continue
+    // Stow projecting steps, rails and the weaver's roof extension
+    // against the moving wall before switching to ordinary carpentry.
+    const r=c.r,reach=r.detailReach??1
+    if(reach<1)c.detailPose=(p:P)=>{
+      const x=clamp(p[0],-r.span/2,r.span/2),z=clamp(p[2],-r.depth/2,r.depth/2)
+      const h=clamp(p[1],0,roofAt(r,[x,0,z]))
+      return mix([x,h,z],p,reach)
+    }
+    hero.finish(c)
+    c.detailPose=undefined
   }
-  const interior=timelapse?furnish(rooms.map(r=>r.c)):undefined
-  if(timelapse)installRoofCanvas(out)
+  const interior=timelapse&&finished?furnish(rooms.map(r=>r.c)):undefined
+  if(timelapse&&finished)installRoofCanvas(out)
   out.solid.finish()
   out.panes.finish()
   return {layout,space,seams,interior,...out,triangles:(out.solid.count+out.panes.count)/3}

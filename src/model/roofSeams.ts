@@ -9,7 +9,7 @@ const offset=(p:P,{n,d}:Plane)=>dot(n,p)-d
 
 // Trim to visible runs. A third roof can cover only the middle of a valley.
 // Probe just outside the cut to reject internal edges between adjacent cells.
-function visible(a:P,b:P,out:P,blockers:{cell:Cell;ownsFlush:boolean}[]){
+export function visibleRoofRuns(a:P,b:P,out:P,blockers:{cell:Cell;ownsFlush:boolean}[]){
   let spans=[[0,1]]
   const start=add(a,out,1e-5),end=add(b,out,1e-5)
   for(const {cell,ownsFlush} of blockers){
@@ -96,7 +96,8 @@ export function joinRoofs(rooms:{c:Carpenter}[]){
         if(kind==='lap'&&face.n[1]<-.035)continue
         if(kind==='valley'&&j<i)continue
         const out=unit(add(face.n,roof.n,-dot(roof.n,face.n)))
-        for(const [start,end] of visible(a,b,out,neighbors)){
+        const stops=[...solids[i].stops,...peer.stops].map(cell=>({cell,ownsFlush:false}))
+        for(const [start,end] of visibleRoofRuns(a,b,out,[...neighbors,...stops])){
           if(distance(start,end)<.09)continue
           const seam:Seam={kind,rooms:[c.r.id,peer.frame.region.id],a:start,b:end}
           seams.push(seam)

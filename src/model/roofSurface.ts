@@ -41,10 +41,14 @@ export function roofSurface(c:Carpenter,path:P[],axis:P,lights=0,small=false,out
   // Consume exactly one draw from the facet's own stream. Clipping, shifting
   // a skylight, or exposing new courses can't reseed neighbouring facets.
   const source=c.rand, seed=source()*0x100000000
-  const stream=(key:string)=>{c.rand=random(seed,key)}
+  const stream=(key:string)=>{
+    c.rand=random(seed,key)
+    if(c.out.solid.roofKeys)c.roofPiece(key)
+  }
   try {
     sheathe(c,path,axis,lights,small,outward,stream)
   } finally {
+    c.roofPiece('')
     c.rand=source
   }
 }
@@ -155,6 +159,9 @@ function sheathe(c:Carpenter,path:P[],axis:P,lights:number,small:boolean,outward
         })
         const center=avg(points)
         if(c.broken(center,Math.min(1,r.loss*1.11)))continue
+        // Keep repairs off the clipped edge boards. Register the four
+        // bearing corners before nicking the plank's edge.
+        if(!metal&&i>0&&i<joints.length-2&&c.out.solid.repairSites)c.repairSite(key,points,n)
         // Pick the same side of a plank every time. "Longest edge" can
         // alternate every frame as two near-equal sides exchange order.
         if(!metal&&c.rand()<r.rough*0.86){

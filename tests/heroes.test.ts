@@ -1,7 +1,7 @@
 import {describe,expect,it} from 'vitest'
 import {generate} from '../src/model/generate'
 import {heroDesigns,studyFor} from '../src/model/heroes'
-import {filmOrder,firstHero,library} from '../src/model/library'
+import {filmOrder,firstHero,library,squareOrder} from '../src/model/library'
 import {lifePlan,present,restored,schedule,stateAt,timing} from '../src/model/lifetime'
 import {sharedSite} from '../src/model/sharedSite'
 import {photographs} from '../src/ui/photos'
@@ -9,6 +9,14 @@ import {photographs} from '../src/ui/photos'
 describe('Hand-built homes',()=>{
   const homes=library.slice(firstHero)
   const {placements}=sharedSite(homes)
+  it('opens the square cover on 53 and keeps every hero together',()=>{
+    expect(squareOrder).toHaveLength(58)
+    expect([...squareOrder].sort((a,b)=>a-b)).toEqual(library.map((_,i)=>i))
+    expect(squareOrder[0]+1).toBe(53)
+    expect(library[squareOrder[0]].name).toBe('Three red peaks')
+    expect(new Set(squareOrder.slice(0,homes.length).map(i=>library[i]))).toEqual(new Set(homes))
+    expect(squareOrder.slice(homes.length)).toEqual(filmOrder.slice(homes.length))
+  })
   it('opens with the eight heroes, the coop and Round window, then plays every other design once',()=>{
     const film=filmOrder.map(id=>library[id])
     expect(film.slice(0,8).map(d=>d.name)).toEqual([

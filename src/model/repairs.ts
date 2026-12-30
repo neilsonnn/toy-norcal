@@ -38,7 +38,7 @@ function seat(batch:Batch,p:Piece,source:number,rng:Random):Seat|undefined{
 
 // Seat the offcut a few millimetres into the old timber. Its four edges
 // follow the warped board, with a slightly uneven cut at either end.
-function patch({source,face,length,width,kind}:Seat,at:number,rng:Random){
+function patch({source,face,length,width,kind}:Pick<Seat,'source'|'face'|'length'|'width'|'kind'>,at:number,rng:Random){
   const [a,b,c,d]=face,n=normal(face),brace=kind==='brace'
   const along=Math.min(.87,(.78+.54*rng())/length),across=Math.min(.88,(brace ? .13:.32+.08*rng())/width)
   const u=(1-along)*(.18+.64*rng()),v=(1-across)*(.23+.54*rng())
@@ -59,7 +59,40 @@ function patch({source,face,length,width,kind}:Seat,at:number,rng:Random){
   return {source,at,position,normal:normals,surface,edgeMask}
 }
 
+// An end offcut can go in and out of existence as the plan contracts.
+// Only start jobs on timber shared by every stop in the moving study.
+export function sharedRepairSites(cuts:Batch[]){
+  const sets=cuts.map(batch=>new Set(batch.repairSites?.map(s=>s.key)))
+  return new Set([...sets[0]].filter(key=>sets.every(keys=>keys.has(key))))
+}
+
+// On a moving shell, never rerank the whole house when a course is cut.
+// Each repair has its own board, installation date, grain and attachments.
+// The current board's four corners carry the patch as the pitch changes.
+function movingRepairs(sites:NonNullable<Batch['repairSites']>,stock:Piece[],plan:Plan){
+  const jobs:ReturnType<typeof patch>[]=[]
+  for(const {source,key,face} of sites){
+    const board=stock[source]
+    if(!board)continue
+    const roof=board.stage==='Roof'
+    const rng=random(plan.seed,'mend/'+key)
+    if(rng()>(roof ? .31 : .16))continue
+    const spans=face.map((a,j)=>distance(a,next(face,j)))
+    let length=Math.min(spans[0],spans[2]),width=Math.min(spans[1],spans[3])
+    let corners=face
+    if(width>length){
+      corners=[face[1],face[2],face[3],face[0]]
+      ;[length,width]=[width,length]
+    }
+    if(length<.31||width<.14)continue
+    const at=.008+.43*rng()**1.7
+    jobs.push(patch({source,kind:roof?'roof':'wall',face:corners,length,width},at,rng))
+  }
+  return jobs
+}
+
 export function planRepairs(batch:Batch,stock:Piece[],plan:Plan){
+  if(batch.repairSites)return movingRepairs(batch.repairSites,stock,plan)
   const rng=random(plan.seed,'running repairs')
   const candidates:Seat[]=[]
   stock.forEach((p,i)=>{

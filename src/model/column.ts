@@ -53,6 +53,14 @@ function zenithTime(plan:Plan,seconds:number){
 const cleanLead=1,cleanFall=.5,clearedSite=2/60
 export const columnSeconds={overlay:1,sparse:1,clean:cleanLead+cleanFall+clearedSite,zenith:zenithFrames/fps}
 export const cleanCabins=24
+// The color and printed cuts use the same camera, grove and timing as 24 cabins.
+// Keep old cycling links working without switching materials during a shot.
+export function columnPreset(variant:string|null){
+  const finish=variant==='cycle'?'color':variant
+  const cut:ColumnVariant=finish==='color'||finish==='cover'||finish==='clean'||finish==='outline'
+    ?'clean':finish==='sparse'||finish==='zenith'?finish:'overlay'
+  return {cut,finish}
+}
 export const overlaySeconds=.2
 export function columnFrame(plan:Plan,seconds:number,variant:ColumnVariant='overlay'){
   if(variant==='zenith')return {time:zenithTime(plan,seconds),overlay:false}

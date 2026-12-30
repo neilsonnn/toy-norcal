@@ -1,11 +1,15 @@
+import { studies, pairs, studyOrder, batchGrove, favoriteAt, favoriteCount, makeStudy } from './model/housePairs'
+import { batchAt, leaveBatch, batchCollapse, batchTiming, batchProgress, batchTime, batchSeconds, boomStage, boomSeconds, hasFourStages, type BoomStage } from './model/houseStudies'
+import { assemblyCuts, cutSeconds, assemblyOrder, assemblySeconds, assemblyDuration } from './view/assembly'
 import cover from './view/cover.json'
-import { columnFrame, columnGrove, columnSeconds, cleanCabins } from './model/column'
+import { columnFrame, columnGrove, columnSeconds, cleanCabins, columnPreset } from './model/column'
 import { clearing } from './model/clearing'
 import { generate } from './model/generate'
 import { resolve } from './model/layout'
 import { paperControls, papers } from './view/paper'
-import { hash } from './model/math'
-import { coverOrder, filmOrder, library } from './model/library'
+import { clamp, hash } from './model/math'
+import type { Design } from './model/recipe'
+import { coverOrder, filmOrder, library, squareOrder } from './model/library'
 import { lifePlan, timing, restored, housePhases } from './model/lifetime'
 import { sharedSite } from './model/sharedSite'
 import type { Engine } from './view/engine'
@@ -21,8 +25,15 @@ const palette=document.querySelector<HTMLButtonElement>('#palette')!
 const lights=document.querySelectorAll<HTMLButtonElement>('#paper [data-light]')
 const hold=document.querySelector<HTMLButtonElement>('#hold')!
 const query=new URLSearchParams(location.search)
+document.body.classList.toggle('video',query.get('video')==='1')
 const layout=query.get('layout')??'book'
-const hero=layout==='hero'
+const hero=layout==='hero',square=layout==='square'
+const coverReel=hero||square
+const squareSeconds=1.25
+if(square){
+  document.title='Handmade Utopia — 58 square covers'
+  canvas.setAttribute('aria-label','Handmade Utopia. 58 finished houses. Use the arrow keys to change houses and Space to pause.')
+}
 // The public book shares the film's artwork but keeps manual house navigation.
 const book=layout==='book'&&query.get('rows')!=='3'
 const coverScenes=book||hero
@@ -34,12 +45,49 @@ if(hero){
   query.set('paper','cover')
 }
 const column=layout==='column'
+const finishedColumn=column&&query.get('finished')==='1'
+const solo=finishedColumn&&query.get('rows')==='1'
 const study=layout==='study'
+const boom=layout==='boom',sliding=layout==='batches'
+const batches=studyOrder.map(i=>studies[i])
+let batchCycle=sliding&&query.get('cycle')!=='0'
+const assembly=layout==='assembly'||boom||sliding
+const cycleButton=document.querySelector<HTMLButtonElement>('#assemblyCycle')!
+let cycling=query.get('cycle')==='1'
+let cutMode=query.get('cuts')??'off'
+const cutButtons=document.querySelectorAll<HTMLButtonElement>('#assemblyMode button')
+function updateCycle(){
+  cycleButton.setAttribute('aria-pressed',String(cycling))
+  cycleButton.querySelector('span')!.textContent=cycling?'On':'Off'
+  document.body.classList.toggle('cuts',!!cuts.length)
+  for(const button of cutButtons)button.setAttribute('aria-pressed',String(button.dataset.cut===cutMode))
+  timeline.step=cuts.length?'1':'any'
+  timeline.max=String(cuts.length?cuts.length-1:assemblyDuration(cycling))
+  timeline.setAttribute('aria-label',cuts.length?'Shot in sequence':'Assembly time in seconds')
+  canvas.setAttribute('aria-label',cuts.length?'Handmade Utopia. Finished houses with white volume outlines.':
+    'Parametric house assembly. Move the time slider to change the dimensions and rebuild the house.')
+}
+const timeline=document.querySelector<HTMLInputElement>('#assemblyTime')!
+const ageSlider=document.querySelector<HTMLInputElement>('#batchAge')!
+const ageControl=document.querySelector<HTMLElement>('#ageControl')!
+const structureName=document.querySelector<HTMLElement>('#structureName')!
+const transport=document.querySelector<HTMLButtonElement>('#assemblyPlay')!
+if(assembly){
+  document.title='Handmade Utopia — '+(boom?'Boom':sliding?'Batches':'Volume assembly')
+  if(boom||sliding)document.body.classList.add('study-mode')
+  if(sliding){
+    document.querySelector('#clay')!.setAttribute('aria-keyshortcuts','C')
+    prev.setAttribute('aria-label','Previous batch')
+    next.setAttribute('aria-label','Next batch')
+  }
+  document.body.classList.add('assembly')
+}
 const paired=study&&query.get('panels')==='2'
-const variant=column?query.get('variant'):null
-const columnVariant=variant==='outline'?'clean':variant==='clean'||variant==='sparse'||variant==='zenith'?variant:'overlay'
+const {cut:columnVariant,finish}=columnPreset(column?query.get('variant'):null)
+if(finish==='cover')query.set('paper','cover')
+if(finish==='color'&&!query.has('bw'))query.set('bw','0')
 const cabins=columnVariant==='clean'||columnVariant==='zenith'
-if(column||(study&&query.get('crop')==='1'))document.body.classList.add('column')
+if((column&&!solo)||(study&&query.get('crop')==='1'))document.body.classList.add('column')
 if(study)document.body.classList.add('study')
 const phases=layout==='phases'||(layout==='grid'&&query.get('phases')==='1')
 const phaseColumn=[
@@ -47,15 +95,15 @@ const phaseColumn=[
   {index:2,name:'Lived in'},
   {index:5,name:'Buckling walls'},
 ]
-if(!query.has('paper')&&!query.has('dark'))query.set('paper',column||study?'dark':phases?'gray':'cover')
+if(!query.has('paper')&&!query.has('dark'))query.set('paper',column||study||assembly?'dark':phases?'gray':'cover')
 const film=query.get('layout')==='film'
 const grid=layout==='grid'&&!phases
-const stills=study||hero
+const stills=study||coverReel||finishedColumn
 const comparison=grid||study
 const sameHouse=comparison||phases
 if(phases)document.body.classList.add('phases')
 const views=study?['normal','ao','volumes'] as const:['cover','normal','ao','volumes'] as const
-const rows=phases?phaseColumn.length:comparison?views.length:column||query.get('rows')==='3'?3:1
+const rows=assembly||solo?1:phases?phaseColumn.length:comparison?views.length:column||query.get('rows')==='3'?3:1
 const stride=sameHouse?1:rows
 if(grid){
   query.set('paper','cover')
@@ -78,13 +126,54 @@ if(rows>1&&(!sameHouse||study))document.body.classList.add('stacked')
 const initial=Number(query.get('design'))-1
 // The full Study film restored these two designs at the end of the cover cut.
 const encore=[51,56].map(n=>n-1)
-const order=paired?[...coverOrder.filter(id=>!encore.includes(id)),...encore]:
+const order=square?squareOrder:sliding?batches.map(group=>group.ids[0]-1):
+  boom?assemblyOrder(coverOrder).filter(hasFourStages):
+  assembly?assemblyOrder(coverOrder):paired?[...coverOrder.filter(id=>!encore.includes(id)),...encore]:
   coverScenes||study?coverOrder:cabins?filmOrder.slice(0,cleanCabins):filmOrder
-let current=Math.max(0,order.indexOf(initial))
+let current=order.indexOf(initial)
+if(current<0&&sliding)current=batches.findIndex(group=>group.ids.includes(initial+1))
+current=Math.max(0,current)
+let playFavorites=sliding&&(batchCycle?current<favoriteCount&&query.get('all')!=='1':!query.has('design'))
 const controller=new AbortController()
 const program=order.map(id=>library[id])
 // Keep the same framing when cutting a shorter sequence.
 const site=sharedSite(filmOrder.map(id=>library[id]))
+const batchSite={...site,fixedTrees:batchGrove,fixedFrame:{y:3.13,width:9.72,height:9.4}}
+const loops=sliding?studyOrder.map(i=>makeStudy(i,id=>restored(site.placements.get(library[id-1])!))):[]
+const batchPicker=document.querySelector<HTMLSelectElement>('#batchPicker')!
+if(sliding){
+  batchPicker.hidden=false
+  batchPicker.add(new Option(favoriteCount+' favorites · Full lifecycle','favorites'))
+  batchPicker.add(new Option('All '+batches.length+' batches · Full lifecycle','all'))
+  batchPicker.add(new Option(favoriteCount+' favorites · Shapes only','shapes'))
+  const options=['Favorites','House pairs','Original loops'].map(label=>{
+    const group=document.createElement('optgroup')
+    group.label=label
+    batchPicker.add(group)
+    return group
+  })
+  batches.forEach(({ids,name},i)=>{
+    const pair=studyOrder[i]<pairs.length
+    const label=pair?ids.map(id=>id+' '+library[id-1].name).join(' ↔ '):name+' · '+ids.join(' / ')
+    options[i<favoriteCount?0:pair?1:2].append(new Option(label,String(i)))
+  })
+  batchPicker.addEventListener('change',()=>{
+    const choice=batchPicker.value
+    const index=Number(choice)
+    const wasCycling=batchCycle
+    batchCycle=choice!=='shapes'
+    playFavorites=choice==='favorites'||choice==='shapes'||index<favoriteCount
+    held=false
+    updateHold()
+    const destination=Number.isInteger(index)?index:0
+    if(wasCycling&&batchCycle&&engines.length)changeBatch(destination)
+    else {target=undefined;rebuilding=false;show(destination)}
+    batchPicker.blur()
+  },{signal:controller.signal})
+}
+function studyDuration(){
+  return batchCycle?batchSeconds:sliding?loops[current].seconds:boom?boomSeconds:assemblyDuration(cycling)
+}
 // Share the framing and house placements, but vary the forest in each row.
 const sites=canvases.map((_,row)=>{
   if(sameHouse||(!row&&!column))return site
@@ -93,54 +182,127 @@ const sites=canvases.map((_,row)=>{
 })
 const reel=program.map(doc=>{
   const placed=site.placements.get(doc)!
-  const plan=lifePlan(placed,timing.buildSeconds,timing.clearSeconds,phases?'partial':'mixed',phases||columnVariant==='zenith')
+  const plan=sliding?lifePlan(placed):lifePlan(placed,timing.buildSeconds,timing.clearSeconds,phases?'partial':'mixed',assembly||phases||columnVariant==='zenith')
   const stops=phases?housePhases(plan):undefined
   // Use the original planting seed, species and tree count in the centered lot.
   // Revisiting a cover gives the same grove, independent of playback order.
-  const coverSite=coverScenes?{
+  const coverSite=coverScenes||square?{
     ...site,
     // Only the ground dressing changes. Keep the tree plan and camera independent.
     reference:{...site.reference,seed:hash(doc.seed,'cover ground/'+doc.name)},
     fixedTrees:clearing(doc,resolve(placed)).trees,
   }:undefined
-  return {placed,plan,coverSite,times:stops&&phaseColumn.map(({index})=>stops[index])}
+  return {placed:assembly?restored(placed):placed,plan,coverSite,times:stops&&phaseColumn.map(({index})=>stops[index])}
 })
 
+function shotList(){
+  return layout==='assembly'&&cutMode!=='off'?assemblyCuts(reel.map(r=>r.placed),cutMode==='rooms'):[]
+}
+let cuts=shotList(),shot=0
+if(assembly)updateCycle()
+if(boom)canvas.setAttribute('aria-label','Boom. Walls, roof, door, then windows.')
+if(sliding)canvas.setAttribute('aria-label','Continuous house variations. Use the arrow keys to switch batches.')
 const useCover=query.get('paper')==='cover'
-let monochrome=study?false:(useCover||phases)&&!query.has('bw')?cover.monochrome:query.get('bw')!=='0'
+let monochrome=query.has('bw')?query.get('bw')==='1':assembly||study?false:(useCover||phases)?cover.monochrome:true
 let lighting:LightingMode=query.get('gi')==='1'?'gi':query.get('ao')==='0'?'off':'ao'
-let held=query.has('hold')?query.get('hold')!=='0':!film&&!column&&!stills
+let held=query.has('hold')?query.get('hold')!=='0':!film&&!column&&!stills&&!assembly
 let engines:Engine[]=[]
 const sceneAt=(row:number)=>reel[(current+(sameHouse?0:row))%reel.length]
+let lastBeat:BoomStage|undefined
+// Age drives the cut. Structure advances alongside it from its own scrub position.
+let structureTime=0
+let lastBatch:{age:number;shape:number;pose:Design}|undefined
 function seek(){
   engines.forEach((engine,row)=>{
     const {plan,times}=sceneAt(row)
-    if(column&&!held){
+    if(cuts.length){
+      timeline.valueAsNumber=shot
+      engine.showAssemblyCut(cuts[shot].rooms)
+    }else if(batchCycle){
+      const progress=batchProgress(elapsed),shape=batchProgress(structureTime,'loop')
+      if(lastBatch?.age===progress&&lastBatch.shape===shape)return
+      const loop=loops[current]
+      for(const slider of [timeline,ageSlider]){
+        const value=slider===timeline?shape:progress
+        slider.valueAsNumber=value
+        slider.setAttribute('aria-valuetext',Math.round(value*100)+'%')
+      }
+      // Scrubbing Age reuses the selected cut, including its roof and openings.
+      const pose=lastBatch?.shape===shape?lastBatch.pose:
+        shape===0||shape===1?loop.stops[0]:loop.sample(shape*loop.seconds,true)
+      engine.morphHouse(pose,progress,lastBatch?.age===progress)
+      lastBatch={age:progress,shape,pose}
+      if(progress>=batchCollapse||(target!==undefined&&elapsed<.35)){
+        const next=target??(current+1)%(playFavorites?favoriteCount:loops.length)
+        engine.warmBatch(loops[next].stops)
+      }
+    }else if(assembly){
+      timeline.valueAsNumber=elapsed
+      if(sliding)engine.morphHouse(loops[current].sample(elapsed))
+      else if(boom){
+        const beat=boomStage(elapsed)
+        if(beat!==lastBeat)engine.showBoom(beat)
+        lastBeat=beat
+      }else engine.seekAssembly(elapsed,cycling)
+    }else if(column&&!held&&!finishedColumn){
       const {time,overlay}=columnFrame(plan,elapsed,columnVariant)
       engine.seekAge(plan,time,overlay)
     }else engine.seekAge(plan,stills?plan.buildSeconds+.05:times?.[row]??elapsed)
   })
 }
-let elapsed=0,last=0,frame=0
+let elapsed=layout==='assembly'&&held&&!cuts.length?assemblySeconds/2:0,last=0,frame=0
+function cutTo(index:number){
+  shot=index%cuts.length
+  const house=cuts[shot].index
+  if(house!==current)show(house)
+  else seek()
+}
 
-function show(index:number,build=false){
+function show(index:number,build=false,offset=0){
   current=index
-  if(hero){
+  if(cuts.length&&cuts[shot]?.index!==index)shot=cuts.findIndex(s=>s.index===index)
+  if(coverReel){
     const url=new URL(location.href)
     const design=String(order[index]+1)
-    caption.textContent='#'+design
+    caption.textContent=hero?'#'+design:program[index].name
     url.searchParams.set('design',design)
-    history.replaceState(history.state,'',url)
+    if(url.href!==location.href)history.replaceState(history.state,'',url)
+  }else if(sliding){
+    const group=batches[current]
+    ageControl.hidden=!batchCycle
+    structureName.hidden=false
+    timeline.setAttribute('aria-label','Structure')
+    if(!batchCycle)timeline.removeAttribute('aria-valuetext')
+    batchPicker.value=batchCycle?(playFavorites?'favorites':'all'):playFavorites?'shapes':String(current)
+    caption.textContent=group.name+' · '+group.ids.join(' / ')
+    const url=new URL(location.href)
+    if(batchCycle)url.searchParams.delete('cycle')
+    else url.searchParams.set('cycle','0')
+    if(batchCycle&&!playFavorites)url.searchParams.set('all','1')
+    else url.searchParams.delete('all')
+    if((batchCycle&&current===0)||(!batchCycle&&playFavorites))url.searchParams.delete('design')
+    else url.searchParams.set('design',String(group.ids[0]))
+    if(url.href!==location.href)history.replaceState(history.state,'',url)
   }else caption.textContent=program[index].name
+  if(boom||sliding){
+    lastBeat=undefined
+    lastBatch=undefined
+    structureTime=offset
+    timeline.max=String(batchCycle?1:studyDuration())
+  }
   if(!engines.length)return
   // Generate each house once. Each renderer owns its own mutable draw buffers.
   const model=sameHouse?generate(restored(reel[index].placed),true,!!reel[index].plan.clearSeconds):undefined
   engines.forEach((engine,row)=>{
     const {placed,plan,coverSite}=sceneAt(row)
-    const lot=coverSite??sites[row]
-    engine.rebuild(placed,false,false,lot.reference,plan,lot,model)
+    const lot=sliding&&index<favoriteCount?batchSite:coverSite??sites[row]
+    if(assembly)engine.play(!boom&&!cuts.length)
+    engine.rebuild(placed,false,false,lot.reference,cuts.length||boom||sliding?undefined:plan,lot,model,loops[index]?.stops)
   })
-  if((held||phases||stills)&&!build)stand()
+  if(assembly){
+    if(boom||sliding||!held)elapsed=offset
+    seek()
+  }else if((held||phases||stills)&&!build)stand()
   else {elapsed=0;if(column)seek()}
   last=0
 }
@@ -153,7 +315,13 @@ function stand(){
 }
 
 function updateHold(){
-  hold.textContent=phases||hero?(held?'Play sequence':'Hold house'):(held?'Play film':'Hold house')
+  if(assembly){
+    hold.textContent=held?'Play assembly':'Pause assembly'
+    transport.setAttribute('aria-label',hold.textContent)
+    transport.setAttribute('aria-pressed',String(!held))
+    return
+  }
+  hold.textContent=phases||stills?(held?'Play sequence':'Hold house'):(held?'Play film':'Hold house')
 }
 function updatePalette(){
   palette.setAttribute('aria-pressed',String(monochrome))
@@ -168,9 +336,15 @@ const cycleLength=column?Math.ceil(reel.length/rows)*rows:reel.length
 const wrap=(index:number)=>((index%cycleLength+cycleLength)%cycleLength)%reel.length
 let target:number|undefined
 let rebuilding=false
+function changeBatch(index:number){
+  target=index
+  rebuilding=false
+}
 function step(delta:number){
-  const index=wrap((target??current)+delta*stride)
-  if(!engines.length||sameHouse||column||hero){
+  const base=target??current
+  const index=playFavorites?(base+delta+favoriteCount)%favoriteCount:wrap(base+delta*stride)
+  if(batchCycle&&engines.length){changeBatch(index);return}
+  if(!engines.length||sameHouse||column||coverReel||assembly){
     show(index)
     if(engines.length&&grid&&!held)stand()
     return
@@ -182,6 +356,26 @@ function step(delta:number){
 }
 
 function navigate(dt:number){
+  if(batchCycle){
+    const before=elapsed
+    if(target!==undefined){
+      elapsed=leaveBatch(elapsed,dt/1.5)
+      if(elapsed===0||elapsed===batchSeconds){
+        const index=target
+        target=undefined
+        // A paused viewer still gets a build, then holds the finished house.
+        rebuilding=held||!engines[0].simulationSpeed
+        show(index)
+        return
+      }
+    }else{
+      elapsed=Math.min(batchTiming.build,elapsed+dt/1.5)
+      if(elapsed===batchTiming.build)rebuilding=false
+    }
+    structureTime=clamp(structureTime+(elapsed-before),0,batchTiming.loop)
+    seek()
+    return
+  }
   const {plan}=reel[current]
   if(target!==undefined){
     // Unwind a partial build. For a standing house compress just the years
@@ -205,13 +399,62 @@ function navigate(dt:number){
 }
 
 const {signal}=controller
+if(assembly){
+  for(const button of cutButtons)button.addEventListener('click',()=>{
+    cutMode=button.dataset.cut!
+    cuts=shotList()
+    shot=0
+    elapsed=last=0
+    updateCycle()
+    show(current)
+    const url=new URL(location.href)
+    url.searchParams.set('cuts',cutMode)
+    history.replaceState(history.state,'',url)
+  },{signal})
+  cycleButton.addEventListener('click',()=>{
+    cycling=!cycling
+    updateCycle()
+    if(!cycling)elapsed=Math.min(elapsed,assemblySeconds)
+    last=0
+    seek()
+    const url=new URL(location.href)
+    url.searchParams.set('cycle',cycling?'1':'0')
+    history.replaceState(history.state,'',url)
+  },{signal})
+  transport.addEventListener('click',()=>hold.click(),{signal})
+  function pauseForScrub(){
+    target=undefined
+    rebuilding=false
+    held=true
+    last=0
+    updateHold()
+  }
+  for(const slider of [timeline,ageSlider]){
+    if(sliding)slider.addEventListener('pointerdown',pauseForScrub,{signal})
+    slider.addEventListener('input',()=>{
+      pauseForScrub()
+      if(cuts.length){
+        elapsed=0
+        cutTo(slider.valueAsNumber)
+        return
+      }
+      if(batchCycle&&slider===timeline)structureTime=batchTime(slider.valueAsNumber,'loop')
+      else elapsed=batchCycle?batchTime(slider.valueAsNumber):slider.valueAsNumber
+      seek()
+    },{signal})
+    slider.addEventListener('pointerup',()=>slider.blur(),{signal})
+  }
+}
 function sceneKey(params:URLSearchParams){
   const mode=params.get('layout')??'book'
+  if(mode==='batches')return mode
+  if(mode==='assembly'&&params.get('view')==='clay')return 'assembly-clay'
   if(mode==='study'&&params.get('panels')==='2')return 'study-pair'
   if(mode==='grid'&&params.get('phases')==='1')return 'phases'
   if(mode==='column'){
-    const variant=params.get('variant')
-    return variant==='outline'?'clean':variant??'overlay'
+    if(params.get('finished')==='1')return params.get('rows')==='1'?'finished-solo':'finished-column'
+    const {finish,cut}=columnPreset(params.get('variant'))
+    return finish==='color'||finish==='cover'?finish:cut
   }
   if(params.get('rows')==='3')return 'rows'
   return params.get('view')??mode
@@ -236,7 +479,7 @@ document.querySelector('#resetCamera')!.addEventListener('click',()=>{
   engines.forEach(engine=>engine.fit())
 },{signal})
 const formatButtons=document.querySelectorAll<HTMLButtonElement>('#coverFormat [data-format]')
-let format=coverScenes?'book':rows===1&&layout==='square'?'square':'wide'
+let format=coverScenes?'book':rows===1&&square?'square':'wide'
 function updateFormat(){
   document.documentElement.classList.toggle('book',format!=='wide')
   document.documentElement.classList.toggle('square',format==='square')
@@ -250,15 +493,19 @@ for(const button of formatButtons)button.addEventListener('click',()=>{
 },{signal})
 updateFormat()
 const textButton=document.querySelector<HTMLButtonElement>('#showText')!
-let showText=query.has('text')?query.get('text')!=='0':!comparison
-let gridLettering:(()=>string)|undefined
-let gridType:string|undefined
+let showText=query.has('text')?query.get('text')!=='0':!comparison&&finish!=='cover'
+let gridLettering:typeof import('./view/masthead').gridLettering|undefined
+let gridSize=''
 function updateText(){
   textButton.setAttribute('aria-pressed',String(showText))
   textButton.querySelector('span')!.textContent=showText?'On':'Off'
   if(gridLettering){
-    if(showText)gridType??=gridLettering()
-    document.body.style.setProperty('--grid-type',showText&&gridType?gridType:'none')
+    const w=Math.floor(canvas.clientWidth*devicePixelRatio),h=Math.floor(canvas.clientHeight*devicePixelRatio)
+    const next=showText&&w&&h?w+'x'+h:''
+    if(gridSize!==next){
+      gridSize=next
+      document.body.style.setProperty('--grid-type',next?gridLettering(w,h):'none')
+    }
   }
   engines.forEach(engine=>engine.lettering(showText))
 }
@@ -266,9 +513,9 @@ textButton.addEventListener('click',()=>{showText=!showText;updateText()},{signa
 updateText()
 const treeButton=document.querySelector<HTMLButtonElement>('#trees')!
 const aoTreeButton=document.querySelector<HTMLButtonElement>('#aoTrees')!
-let trees=query.has('trees')?query.get('trees')!=='0':!study,aoTrees=query.get('aoTrees')==='1'
+let trees=query.has('trees')?query.get('trees')!=='0':sliding||!study&&!assembly,aoTrees=query.get('aoTrees')==='1'
 function updateTrees(){
-  document.body.classList.toggle('tight-rows',cabins)
+  document.body.classList.toggle('tight-rows',cabins&&!solo)
   for(const [button,on] of [[treeButton,trees],[aoTreeButton,aoTrees]] as const){
     button.setAttribute('aria-pressed',String(on))
     button.querySelector('span')!.textContent=on?'On':'Off'
@@ -278,9 +525,15 @@ function updateTrees(){
 treeButton.addEventListener('click',()=>{trees=!trees;updateTrees()},{signal})
 aoTreeButton.addEventListener('click',()=>{aoTrees=!aoTrees;updateTrees()},{signal})
 updateTrees()
-const updateTheme=paperControls(query,signal,(settings,print,wire,clay,definitions,seams)=>{
+const updateTheme=paperControls(query,signal,()=>monochrome,(settings,print,wire,clay,definitions)=>{
+  if(sliding){
+    const url=new URL(location.href)
+    if(clay&&!url.searchParams.has('view'))url.searchParams.set('view','clay')
+    if(!clay&&url.searchParams.get('view')==='clay')url.searchParams.delete('view')
+    if(url.href!==location.href)history.replaceState(history.state,'',url)
+  }
   engines.forEach((engine,i)=>{
-    if(!comparison)return engine.backdrop(settings,print,wire,clay,definitions,seams)
+    if(!comparison)return engine.backdrop(settings,print,wire,clay,definitions)
     switch(views[i]){
       case 'cover':return engine.backdrop(settings,true)
       case 'ao':{
@@ -288,7 +541,7 @@ const updateTheme=paperControls(query,signal,(settings,print,wire,clay,definitio
         return engine.backdrop({...settings,background,fill:study?settings.fill:69,shadows:62,fade:false,stove:false},false,true,true)
       }
       case 'volumes':return engine.backdrop({...settings,background:papers.gray.background,fade:false,stove:false},false,false,true,true)
-      case 'normal':return study?engine.backdrop(settings,print,wire,clay,definitions,seams):engine.backdrop({...settings,...papers.gray})
+      case 'normal':return study?engine.backdrop(settings,print,wire,clay,definitions):engine.backdrop({...settings,...papers.gray})
     }
   })
 },()=>{
@@ -301,12 +554,31 @@ prev.addEventListener('click',()=>step(-1),{signal})
 next.addEventListener('click',()=>step(1),{signal})
 document.addEventListener('visibilitychange',()=>{last=0},{signal})
 window.addEventListener('keydown',e=>{
-  if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target instanceof HTMLInputElement||sceneViews.matches(':popover-open'))return
+  if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target instanceof HTMLInputElement||e.target===batchPicker||sceneViews.matches(':popover-open'))return
+  if(sliding&&e.code==='KeyC'){
+    // Compare the same pose in either finish, even with the controls hidden.
+    if(!e.repeat)document.querySelector<HTMLButtonElement>('#clay')!.click()
+    return
+  }
+  if(e.code==='KeyV'){
+    if(e.repeat)return
+    document.querySelector<HTMLElement>('#paper:popover-open')?.hidePopover()
+    const video=document.body.classList.toggle('video')
+    const url=new URL(location.href)
+    if(video)url.searchParams.set('video','1')
+    else url.searchParams.delete('video')
+    history.replaceState(history.state,'',url)
+    return
+  }
   if((coverScenes||study)&&e.code==='KeyR'){
     if(!e.repeat)recenter.click()
     return
   }
-  if(coverScenes&&e.code==='Space'&&!(e.target instanceof HTMLButtonElement)){
+  if(assembly&&e.code==='KeyR'){
+    if(!e.repeat){target=undefined;rebuilding=false;structureTime=elapsed=0;held=false;last=0;updateHold();if(cuts.length)cutTo(0);else seek()}
+    return
+  }
+  if((coverScenes||square||assembly||finishedColumn)&&e.code==='Space'&&!(e.target instanceof HTMLButtonElement)){
     e.preventDefault()
     if(!e.repeat)hold.click()
     return
@@ -318,6 +590,7 @@ window.addEventListener('keydown',e=>{
 palette.addEventListener('click',()=>{
   monochrome=!monochrome
   updatePalette()
+  updateTheme()
 },{signal})
 for(const button of lights)button.addEventListener('click',()=>{
   lighting=button.dataset.light as LightingMode
@@ -326,7 +599,8 @@ for(const button of lights)button.addEventListener('click',()=>{
 hold.addEventListener('click',()=>{
   held=!held
   updateHold()
-  if(hero){
+  if(assembly){target=undefined;rebuilding=false;last=0;return}
+  if(coverReel||finishedColumn){
     last=0
     const url=new URL(location.href)
     url.searchParams.set('hold',held?'1':'0')
@@ -347,19 +621,28 @@ function tick(now:number){
     const {plan}=reel[current]
     // Timed edits were authored at 1.5×. Scale each delta so changing speed
     // mid-build keeps the current pose and the original pace at the default.
-    const duration=hero?1.5:study?1:column?columnSeconds[columnVariant]:plan.duration
-    const rate=column||stills?speed/1.5:speed
-    if(last)elapsed+=(now-last)*.001*rate
+    const duration=cuts.length?cutSeconds:assembly?studyDuration():square?squareSeconds:hero||finishedColumn?1.5:study?1:column?columnSeconds[columnVariant]:plan.duration
+    const rate=column||stills||assembly?speed/1.5:speed
+    const dt=last?(now-last)*.001*rate:0
+    elapsed+=dt
+    if(batchCycle)structureTime=Math.min(batchTiming.loop,structureTime+dt)
     last=now
-    if(elapsed>=duration){
+    if((batchCycle||playFavorites)&&elapsed+(batchCycle?1e-9:0)>=duration){
+      const next=batchCycle?batchAt(current,elapsed,playFavorites?favoriteCount:batches.length):
+        favoriteAt(loops,current,elapsed)
+      if(next.index!==current||batchCycle)show(next.index,false,next.time)
+      elapsed=next.time
+      last=now
+    }else if(elapsed>=duration){
       // Preserve fractional frames at the cut, even on slow devices.
       const advance=Math.floor(elapsed/duration)
       const remainder=elapsed%duration
-      show(wrap(current+advance*stride))
+      if(cuts.length)cutTo(shot+advance)
+      else if(!sliding)show(wrap(current+advance*stride))
       elapsed=remainder
       last=now
     }
-    if(!phases&&!stills)seek()
+    if(!cuts.length&&!phases&&!stills)seek()
   }else last=0
   frame=requestAnimationFrame(tick)
 }
@@ -370,12 +653,40 @@ async function start(){
   updateHold()
   show(current)
   const {studio,gridCamera}=await import('./view/engine')
-  if(grid)gridLettering=(await import('./view/masthead')).gridLettering
+  if(grid){
+    gridLettering=(await import('./view/masthead')).gridLettering
+    const observer=new ResizeObserver(updateText)
+    observer.observe(canvas)
+    signal.addEventListener('abort',()=>observer.disconnect(),{once:true})
+    window.addEventListener('resize',updateText,{signal})
+  }
   // The plan is a transparent layer, either on the AO house or in its own row.
   const panel=study?canvases[2]:undefined
+  // Fade the whole drawing once so crossings and corners stay just as light.
+  if(panel&&paired)panel.style.opacity='0.32'
   const rig=sameHouse||column||coverScenes?gridCamera(canvases[0],cabins ? .93 : 1,panel,paired):undefined
+  if(paired&&rig?.drawStudy){
+    const overlay=rig.drawStudy
+    const button=document.createElement('button')
+    button.type='button'
+    button.setAttribute('aria-label','Backface culling')
+    button.setAttribute('aria-keyshortcuts','C')
+    document.querySelector('#settings')!.before(button)
+    let cull=true
+    function updateCulling(){
+      button.textContent=cull?'Culling on':'Culling off'
+      button.setAttribute('aria-pressed',String(cull))
+      overlay.setCulling(cull)
+    }
+    updateCulling()
+    button.addEventListener('click',()=>{cull=!cull;updateCulling()},{signal})
+    window.addEventListener('keydown',e=>{
+      if(e.code==='KeyC'&&!e.repeat&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&
+         !(e.target instanceof HTMLInputElement)&&!sceneViews.matches(':popover-open'))button.click()
+    },{signal})
+  }
   const scenes=canvases.filter(canvas=>canvas!==panel)
-  engines=await Promise.all(scenes.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,phases?'phase':cabins?'cabins':comparison?views[i]:undefined,rig)))
+  engines=await Promise.all(scenes.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,assembly?'assembly':phases?'phase':cabins?'cabins':comparison?views[i]:undefined,rig)))
   updateTheme()
   updateFormat()
   updateText()
@@ -383,7 +694,7 @@ async function start(){
   updatePalette()
   updateLight()
   show(current)
-  if(coverScenes&&rig){
+  if((coverScenes||finish==='cover')&&rig){
     const label=document.createElement('label')
     label.className='cover-foliage'
     label.innerHTML='Foliage <input type="range" aria-label="Foliage brightness" min="0" max="100" step="1"><output></output>'
@@ -392,7 +703,7 @@ async function start(){
     foliage.value=query.get('foliage')??'30'
     function updateFoliage(){
       label.querySelector('output')!.value=foliage.value+'%'
-      engines[0].foliageExposure(foliage.valueAsNumber/100)
+      engines.forEach(engine=>engine.foliageExposure(foliage.valueAsNumber/100))
     }
     foliage.addEventListener('input',updateFoliage,{signal})
     foliage.addEventListener('change',()=>{
