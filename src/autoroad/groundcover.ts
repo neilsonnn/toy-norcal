@@ -46,7 +46,7 @@ export function undergrowth(group: Group, plants: GroundPlant[], assets: SiteAss
     const sizes = Float32Array.from(instances, plant => plant.size)
     g.setAttribute('plantSize', new InstancedBufferAttribute(sizes, 1))
     const material = new MeshStandardNodeMaterial({
-      fog: false, side: DoubleSide, roughness: 0.89, alphaTest: name === 'fern' ? 0.36 : 0.46,
+      side: DoubleSide, roughness: 0.89, alphaTest: name === 'fern' ? 0.36 : 0.46,
     })
     const texel = texture(name === 'fern' ? assets.fern : assets.grass)
     const gray = texel.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).mul(0.68).add(0.042)

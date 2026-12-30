@@ -93,6 +93,9 @@ export function makeBreakdown(paper?:Node,linesOnly=false){
           }
           cache.set(base,variant!)
           base.addEventListener('dispose',()=>{cache.delete(base);variant!.dispose()})
+        }else if(!clay&&!linesOnly&&variant.fog!==base.fog){
+          variant.fog=base.fog
+          variant.needsUpdate=true
         }
         originals.set(mesh,base)
         mesh.material=variant

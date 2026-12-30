@@ -14,7 +14,7 @@ import type { Batch, Rock, Prop } from '../model/joinery'
 import {stumps} from './stumps'
 import type { clearing } from '../model/clearing'
 
-export function boards(batch:Batch,material:Material,glass=false) {
+export function boards<M extends Material>(batch:Batch,material:M,glass=false) {
   if(!batch.count)return
   const g=new BufferGeometry()
   g.setAttribute('position',new BufferAttribute(batch.position,3))
@@ -56,7 +56,7 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
   }
   /** Keep instance buffers and shader bindings alive during edits. Only a
    * change of asset or excess capacity calls for another draw object. */
-  function objects(layer:'building'|'yard'='building') {
+  function objects(stoneMaterial=footingFinish) {
     const group=new Group()
     const batches=new Map<string,InstancedMesh>()
     const discard=(mesh:InstancedMesh)=>{
@@ -84,8 +84,7 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
           const capacity=Math.max(8,2**Math.ceil(Math.log2(items.length)))
           const g=geometry.clone()
           g.setAttribute('stoneTone',new InstancedBufferAttribute(new Float32Array(capacity).fill(1),1))
-          const footing=layer==='building'&&'size' in items[0]
-          mesh=new InstancedMesh(g,footing?footingFinish:finish,capacity)
+          mesh=new InstancedMesh(g,'size' in items[0]?stoneMaterial:finish,capacity)
           mesh.name=name
           mesh.receiveShadow=mesh.castShadow=true
           group.add(mesh)
@@ -123,8 +122,10 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
   /** A single seeded clearing has a fixed sequence of plants and source
    * trees. Refit their positions to the new grade without generating shaders.
    * Always use the original positions to avoid accumulating rounding error. */
-  function plant(initial:Clearing,visible?:boolean[],coverVisible?:boolean[],scraps?:Mesh,cut?:readonly boolean[]) {
-    const rocks=objects('yard')
+  function plant(initial:Clearing,visible?:boolean[],coverVisible?:boolean[],scraps?:Mesh<BufferGeometry,MeshStandardNodeMaterial>,cut?:readonly boolean[]) {
+    // Keep a dedicated material even when the first frame has no visible gravel.
+    const gravel=propMaterial(true)
+    const rocks=objects(gravel)
     let stones=initial.stones
     rocks.update(stones)
     const trees=grove(initial.trees)
@@ -136,7 +137,8 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
     if(scraps)soil.add(scraps)
     const plants=undergrowth(soil,initial.plants,assets,time,palette)
     const cover=soil.children.filter((o):o is InstancedMesh<BufferGeometry,MeshStandardNodeMaterial>=>o instanceof InstancedMesh)
-    const vegetation=cover.map(mesh=>mesh.material)
+    const yardMaterials=[gravel,...cover.map(mesh=>mesh.material)]
+    if(scraps)yardMaterials.push(scraps.material)
     // Translate entire trunks by their root height, preserving upright
     // crowns in the wind. The reflected grove keeps its own materials.
     const rootLift=terrainAt&&vec3(0,terrainAt(attribute('treeBase','vec4').xz),0)
@@ -148,7 +150,7 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
         mesh.material.positionNode=mesh.material.positionNode!.add(rootLift)
         mesh.frustumCulled=false
       }
-      vegetation.push(mesh.material)
+      yardMaterials.push(mesh.material)
       const pine=i===0&&initial.trees.some(t=>t.name.startsWith('Pine'))
       const position=g.getAttribute('position'),pivot=g.getAttribute('treeBase')
       const initialPosition=position.array.slice()
@@ -242,19 +244,20 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
     }
     if(visible)for(const move of foliage)move(initial,visible)
     if(coverVisible)for(const move of ground)move(initial,coverVisible)
-    // The scene's height gradient uses Three's fog channel. Only the visible
-    // trees and ground plants participate, leaving the reflection grove alone.
-    function fadeVegetation(enabled:boolean){
-      for(const material of vegetation){
+    // All visible yard surfaces use the building's world-height gradient.
+    // Cover printing bypasses it here without changing footings or reflections.
+    function fadeYard(enabled:boolean){
+      for(const material of yardMaterials){
         if(material.fog===enabled)continue
         material.fog=enabled
         material.needsUpdate=true
       }
     }
-    return {group,trees,grade,update,fadeVegetation,dispose(){
+    return {group,trees,grade,update,fadeYard,dispose(){
       remains?.dispose()
       scraps?.geometry.dispose()
       rocks.dispose()
+      gravel.dispose()
       trees.traverse(o=>{if(o instanceof Mesh){o.geometry.dispose();if(rootLift)o.material.dispose()}})
       plants()
       for(const child of cover)child.dispose()

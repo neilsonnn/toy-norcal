@@ -45,7 +45,7 @@ const phaseColumn=[
   {index:2,name:'Lived in'},
   {index:5,name:'Buckling walls'},
 ]
-if(!query.has('paper')&&!query.has('dark'))query.set('paper',phases||column||study?'gray':'cover')
+if(!query.has('paper')&&!query.has('dark'))query.set('paper',column?'dark':phases||study?'gray':'cover')
 const film=query.get('layout')==='film'
 const grid=layout==='grid'&&!phases
 const stills=study||hero

@@ -11,7 +11,10 @@ export const papers={
   white:{background:'#f7f7f5',sun:100,fill:0},
   gray:{background:'#575757',sun:100,fill:22},
   cover:{...cover.paper,sun:100,shadows:80,simulationSpeed:1.5},
-  dark:{background:'#1b1b1b',sun:100,fill:30},
+  dark:{
+    background:'#1b1b1b',sun:24,fill:25,shadows:82,
+    fade:true,bottomY:-1,bottomOpacity:90,topY:18,topOpacity:0,
+  },
 } satisfies Record<string,Palette & Partial<Paper>>
 
 export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(paper:Paper,cover:boolean,wire:boolean,clay:boolean,definitions:boolean,seams:boolean)=>void,onCover:()=>void){
@@ -42,10 +45,11 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
   const options=panel.querySelectorAll<HTMLButtonElement>('button[data-paper]')
   // Three views starts with the film's lighting and grade, then takes live edits.
   const current:Paper=selected==='cover'||query.get('layout')==='study'?{...papers.cover,...papers[selected]}:{
-    ...papers[selected],simulationSpeed:1.5,shadows:80,fade:true,
+    simulationSpeed:1.5,shadows:80,fade:true,
     bottomY:-1,bottomOpacity:100,topY:2.8,topOpacity:0,
     terrain:true,speed:0,intensity:0,
     stove:true,stoveStrength:100,stoveRadius:3.2,
+    ...papers[selected],
   }
   function update(){
     for(const {key,button,controls} of effects){

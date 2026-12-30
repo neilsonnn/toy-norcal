@@ -41,7 +41,7 @@ export function smokeAt(flue: Object3D, tip: Vector3, time: SiteClock, fadeAt?: 
   const vertex = center.add(vec4(positionGeometry.xy.mul(diameter), 0, 0))
   material.vertexNode = cameraProjectionMatrix.mul(vertex)
   // A connected white core at the flue that breaks up as it travels.
-  const density = varying(t.smoothstep(0, 0.032).mul(t.oneMinus().pow(1.42)).mul(0.093))
+  const density = varying(t.smoothstep(0, 0.032).mul(t.oneMinus().pow(1.42)).mul(0.06))
   material.opacityNode = uv().sub(0.5).length().smoothstep(0.28, 0.34).oneMinus().mul(density)
   if (fadeAt) {
     // An additive billboard should contribute less white as it fades,

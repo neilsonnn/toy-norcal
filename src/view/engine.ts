@@ -145,7 +145,6 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   const solidMaterial=propMaterial(false,undefined,undefined,palette)
   const paneMaterial=propMaterial(false,undefined,probe?.reflection,undefined,glassTransmission)
   const looseMaterial=solidMaterial.clone()
-  looseMaterial.fog=false
   // Preserve the grain of fallen stock through the black height fade
   // and ink curve. Keep shaded faces dark by lifting reflected light only.
   const woodLift=uniform(0)
@@ -522,7 +521,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       const scraps=timber&&boards(timber,looseMaterial)
       if(scraps&&timber)setFinish(scraps.geometry,timber)
       yard=installer.plant(garden,visible,plantMask,scraps)
-      yard.fadeVegetation(!cover)
+      yard.fadeYard(!cover)
       yard.trees.visible=showTrees
       yard.group.visible=green
       scene.add(yard.group)
@@ -810,7 +809,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       const wasBook=bookView()
       if(cover!==print){
         cover=print
-        yard?.fadeVegetation(!cover)
+        yard?.fadeYard(!cover)
         palette.foliageExposure.value=cover?coverFoliage:1
       }
       glassTransmission.value=print?.72:.36

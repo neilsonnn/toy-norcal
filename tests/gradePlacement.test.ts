@@ -3,26 +3,38 @@ import {BoxGeometry,Group,InstancedMesh,Matrix4,Mesh,MeshStandardNodeMaterial,Te
 import {float,positionLocal,uniform} from 'three/tsl'
 import {installers} from '../src/view/meshes'
 
-it('switches the visible vegetation fade independently of reflected trees and stones',()=>{
+it('switches the whole yard fade together without changing reflections or foundation stones',()=>{
   const parts=new Map(['fern','grass','tuft','pebble'].map(k=>[k,new BoxGeometry()]))
   const tree={name:'Pine_B_XL1',family:'Trees' as const,geometry:new BoxGeometry()}
   const reflected=new MeshStandardNodeMaterial({fog:false})
   reflected.positionNode=positionLocal
   const grove=()=>new Group().add(new Mesh(tree.geometry.clone(),reflected))
   const kit=installers([tree],new Map(),{parts,grass:new Texture(),fern:new Texture(),dispose(){}},grove,uniform(0),undefined,()=>float(0))
-  const yard=kit.plant({
+  const scraps=new Mesh(new BoxGeometry(),new MeshStandardNodeMaterial())
+  const garden:Parameters<typeof kit.plant>[0]={
     trees:[{x:0,z:0,yaw:0,scale:1,name:tree.name}],
     plants:(['fern','grass','tuft'] as const).map(name=>({name,x:0,y:0,z:0,size:1,yaw:0})),
     stones:[{type:'pebble',id:'',p:[1,0,-4],size:[1,1,1],yaw:0}]
-  })
+  }
+  const yard=kit.plant({...garden,stones:[]},undefined,undefined,scraps)
+  const supports=kit.objects()
+  supports.update(garden.stones.map(s=>({...s,id:'main'})))
+  // Gravel can first appear after the cover has already disabled the fade.
+  yard.fadeYard(false)
+  yard.update(garden)
+  expect((yard.group.getObjectByName('pebble') as Mesh).material).toMatchObject({fog:false})
   for(const enabled of [true,false,true]){
-    yard.fadeVegetation(enabled)
+    yard.fadeYard(enabled)
     expect((yard.trees.children[0] as Mesh).material).toMatchObject({fog:enabled})
     for(const name of ['fern','grass','tuft','pebble']){
-      expect((yard.group.getObjectByName(name) as Mesh).material).toMatchObject({fog:enabled&&name!=='pebble'})
+      expect((yard.group.getObjectByName(name) as Mesh).material).toMatchObject({fog:enabled})
     }
+    expect(scraps.material.fog).toBe(enabled)
+    expect((supports.group.children[0] as InstancedMesh).material).toMatchObject({fog:true})
     expect(reflected.fog).toBe(false)
   }
+  supports.dispose()
+  scraps.material.dispose()
   yard.dispose()
   kit.dispose()
   reflected.dispose()
@@ -43,7 +55,7 @@ it('keeps plant, rock and stump origins on the moving ground through slope rever
   const supports=kit.objects()
   supports.update(garden.stones.map(s=>({...s,id:'main'})))
   expect((supports.group.children[0] as InstancedMesh).material).toMatchObject({fog:true})
-  expect((yard.group.getObjectByName('pebble') as InstancedMesh).material).toMatchObject({fog:false})
+  expect((yard.group.getObjectByName('pebble') as InstancedMesh).material).toMatchObject({fog:true})
   supports.dispose()
   function origin(name:string){
     const mesh=yard.group.getObjectByName(name) as InstancedMesh
