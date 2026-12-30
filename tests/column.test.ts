@@ -58,6 +58,33 @@ describe('three simultaneous lives',()=>{
       expect([87,88,89,90,91].map(i=>at(i).removal)).toEqual([.5,.625,.75,1,1])
     }
   })
+  it('plays each Zenith step once, with 75 unchanged frames at full build',()=>{
+    const n=columnSeconds.zenith*60
+    const steps=Object.values(buildAt)
+    for(const d of docs.slice(0,cleanCabins)){
+      const plan=lifePlan(placements.get(d)!,.8,.4,'mixed',true)
+      const frames=Array.from({length:n},(_,i)=>columnFrame(plan,i/60,'zenith'))
+      expect(frames.some(f=>f.overlay)).toBe(false)
+      const times=frames.map(f=>f.time)
+      const stages=times.filter(t=>t<plan.buildSeconds)
+      expect(stages.length).toBe(steps.length-1)
+      stages.forEach((t,i)=>{
+        const state=stateAt(plan,t)
+        expect(state.rooms.every(r=>r.built>=steps[i]&&r.built<steps[i+1])).toBe(true)
+      })
+      const peak=times.filter(t=>t===plan.buildSeconds)
+      expect(peak).toHaveLength(75)
+      expect(stateAt(plan,peak[0]).rooms.every(r=>r.built===1&&!r.decay&&!r.step)).toBe(true)
+      const down=times.filter(t=>t>plan.buildSeconds)
+      expect(down.every((t,i)=>!i||t>down[i-1])).toBe(true)
+      const states=down.map(t=>stateAt(plan,t))
+      const beats=[...plan.beats,...plan.slips.map(s=>s[0])]
+      const hits=beats.map(beat=>states.findIndex(s=>s.rooms[0].decay>=beat))
+      expect(hits).not.toContain(-1)
+      expect(new Set(hits).size).toBe(beats.length)
+      expect(states.filter(s=>s.removal).map(s=>s.removal)).toEqual([.125,.25,.375,.5,.625,.75,.875,1])
+    }
+  })
   it('keeps support envelopes tied to the actual room on the three-view sheet',()=>{
     for(const d of docs.slice(0,10)){
       const b=generate(restored(placements.get(d)!),true,true)

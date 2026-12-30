@@ -44,6 +44,8 @@ export function restored(d:Design):Design{
 // Step one tilts the first corner. On the following beats its footing,
 // roof, wall and deck fail, followed by the three neighbouring bays.
 const fallBeats=[.61,.69,.75,.795,.838,.88,.92,.96]
+const slipBeats=[.75,.86,.96]
+export const clearanceSteps=8
 // The phase sheet holds through weathering, then gives way one bay
 // at a time. Keep the far half standing even at maximum decay.
 const partialBeats=[.76,.79,.82,.85,.90,.93,.96,.99]
@@ -99,7 +101,7 @@ export function lifePlan(d:Design,buildSeconds=timing.buildSeconds,clearSeconds=
   // the same clearing time in every film, without a hold at the end.
   const latest=Math.max(...rooms.map(r=>r.end+1/r.speed))
   for(const r of rooms)r.speed=1/(1/r.speed+clearAt-latest)
-  const slips=[.75,.86,.96].map(t=>rooms.map(r=>
+  const slips=slipBeats.map(t=>rooms.map(r=>
     weather((buildSeconds+timing.livedSeconds*t-r.end)*r.speed)))
   return {rooms,slips,buildSeconds,livedEnd,clearAt,clearSeconds,collapse,beats:mode==='partial'?partialBeats:fallBeats,duration:clearAt+clearSeconds,seed:d.seed}
 }
@@ -129,7 +131,7 @@ export function weather(age:number){
 export function stateAt(plan:Plan,time:number){
   const ruined=time>=plan.clearAt
   const clearing=plan.clearSeconds?clamp((time-plan.clearAt)/plan.clearSeconds):0
-  const removal=Math.floor(8*clearing+1e-8)/8
+  const removal=Math.floor(clearanceSteps*clearing+1e-8)/clearanceSteps
   // Roof, walls, then piers. Keep loading the weak side between removals
   // until the floor comes away. Never stretch a post or lower the whole lot.
   const givingWay=Math.floor(12*clamp(clearing/.625)+1e-8)/12
@@ -185,6 +187,23 @@ const repairBeats=[.06,.17,roofLoss[1],roofLoss[4],roofLoss[6]].filter(beat=>bea
 export const glassOut=roofLoss[12]
 export const tarpAt=roofLoss[14]
 const wearBeats=[...new Set([...repairBeats,...roofLoss,.12,.34,.55,.62,.86,.968,lastBeat])].sort((a,b)=>a-b)
+
+// In a synchronized build the rooms age together. Find the first age at
+// each threshold once, so a fast edit can show every failure in order.
+export function damageAges(){
+  const ages=slipBeats.map(t=>t*timing.livedSeconds/(timing.livedSeconds+timing.decaySeconds))
+  for(const beat of new Set([...wearBeats,...fallBeats])){
+    let low=0,high=1
+    for(let i=0;i<32;i++){
+      const mid=(low+high)/2
+      if(weather(mid)<beat)low=mid
+      else high=mid
+    }
+    ages.push(high)
+  }
+  return ages.sort((a,b)=>a-b)
+}
+
 export function schedule(batch:Batch,b:Building,plan:Plan,glass:boolean){
   const ids=new Map(plan.rooms.map((p,i)=>[p.id,i]))
   const xyz=batch.position

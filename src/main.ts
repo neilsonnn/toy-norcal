@@ -36,8 +36,8 @@ if(hero){
 const column=layout==='column'
 const study=layout==='study'
 const variant=column?query.get('variant'):null
-const columnVariant=variant==='outline'||variant==='clean'?'clean':variant==='sparse'?'sparse':'overlay'
-const cabins=columnVariant==='clean'
+const columnVariant=variant==='outline'?'clean':variant==='clean'||variant==='sparse'||variant==='zenith'?variant:'overlay'
+const cabins=columnVariant==='clean'||columnVariant==='zenith'
 if(column||study)document.body.classList.add('column')
 const phases=layout==='phases'||(layout==='grid'&&query.get('phases')==='1')
 const phaseColumn=[
@@ -88,7 +88,7 @@ const sites=canvases.map((_,row)=>{
 })
 const reel=program.map(doc=>{
   const placed=site.placements.get(doc)!
-  const plan=lifePlan(placed,timing.buildSeconds,timing.clearSeconds,phases?'partial':'mixed',phases)
+  const plan=lifePlan(placed,timing.buildSeconds,timing.clearSeconds,phases?'partial':'mixed',phases||columnVariant==='zenith')
   const stops=phases?housePhases(plan):undefined
   // Use the original planting seed, species and tree count in the centered lot.
   // Revisiting a cover gives the same grove, independent of playback order.
