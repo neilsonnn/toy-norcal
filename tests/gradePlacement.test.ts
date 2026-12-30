@@ -40,6 +40,11 @@ it('keeps plant, rock and stump origins on the moving ground through slope rever
   }
   const cut=[true,false]
   const yard=kit.plant(garden,undefined,undefined,undefined,cut)
+  const supports=kit.objects()
+  supports.update(garden.stones.map(s=>({...s,id:'main'})))
+  expect((supports.group.children[0] as InstancedMesh).material).toMatchObject({fog:true})
+  expect((yard.group.getObjectByName('pebble') as InstancedMesh).material).toMatchObject({fog:false})
+  supports.dispose()
   function origin(name:string){
     const mesh=yard.group.getObjectByName(name) as InstancedMesh
     const m=new Matrix4()

@@ -164,7 +164,7 @@ canvas.definitions {position:absolute;pointer-events:none;z-index:1}
 :is(.hero,.stacked) footer {position:fixed;inset:auto 0 0;z-index:2;pointer-events:none}
 :is(.hero,.stacked) footer button {pointer-events:auto}
 .hero #caption {width:auto;font-size:12px;font-variant-numeric:tabular-nums}
-:is(.hero,.stacked) footer nav,.stacked .tools {display:none}
+:is(.hero,.stacked) footer nav {display:none}
 
 body.comparison {background:var(--grid-gray)}
 .comparison canvas[data-view]:not([data-view="cover"]) {

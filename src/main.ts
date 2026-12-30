@@ -276,11 +276,11 @@ const updateTheme=paperControls(query,signal,(settings,print,wire,clay,definitio
     switch(views[i]){
       case 'cover':return engine.backdrop(settings,true)
       case 'ao':{
-        const background=study?papers.gray.background:getComputedStyle(document.body).backgroundColor
+        const background=study?settings.background:getComputedStyle(document.body).backgroundColor
         return engine.backdrop({...settings,background,fill:69,shadows:62,fade:false,stove:false},false,true,true)
       }
       case 'volumes':return engine.backdrop({...settings,background:papers.gray.background,fade:false,stove:false},false,false,true,true)
-      case 'normal':return engine.backdrop({...(study?papers.cover:settings),...papers.gray})
+      case 'normal':return study?engine.backdrop(settings,print,wire,clay,definitions,seams):engine.backdrop({...settings,...papers.gray})
     }
   })
 },()=>{
@@ -363,7 +363,7 @@ async function start(){
   if(grid)gridLettering=(await import('./view/masthead')).gridLettering
   // The third panel is projected directly from the color view's building and camera.
   const panel=study?canvases[2]:undefined
-  const rig=sameHouse||column||coverScenes?gridCamera(canvases[0],study ? .94 : columnVariant==='clean' ? .93 : 1,panel):undefined
+  const rig=sameHouse||column||coverScenes?gridCamera(canvases[0],columnVariant==='clean' ? .93 : 1,panel):undefined
   const scenes=canvases.filter(canvas=>canvas!==panel)
   engines=await Promise.all(scenes.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,phases?'phase':comparison?views[i]:undefined,rig)))
   updateTheme()

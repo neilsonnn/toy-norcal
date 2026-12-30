@@ -185,7 +185,7 @@ function remnants(layout:Layout,seed:number){
   return {timber:out.solid.finish(),stones}
 }
 
-export function siteField(reference:Design,design:Design,smallTrees:boolean,allowRegrowth=false,fixedTrees?:readonly Placement[]){
+export function siteField(reference:Design,design:Design,smallTrees:boolean,allowRegrowth=false,fixedTrees?:readonly Placement[],maxTreeHeight?:number){
   const {trees,species,ferns}=design.lot
   // Keep the original site's silhouette and seed. The current door, roof,
   // grade or room bounds must never be able to displace a planted root.
@@ -230,6 +230,10 @@ export function siteField(reference:Design,design:Design,smallTrees:boolean,allo
   // with a single row's permanent planting plan.
   if(fixedTrees)planted.splice(0,planted.length,...fixedTrees.map(t=>({...t})))
   if(smallTrees)for(const t of planted)t.scale*=.62
+  // Leave the planting positions and sequence intact when framing a low, wide panel.
+  if(maxTreeHeight!==undefined)for(const t of planted){
+    t.scale=Math.min(t.scale,canopy(t.name.startsWith('Pine'),maxTreeHeight).scale)
+  }
   const cache=new Map<string,ReturnType<typeof patch>>()
   let treeMask:boolean[]=[],plantMask:boolean[]=[]
   let shown=new Set<Rock>()

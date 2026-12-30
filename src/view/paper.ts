@@ -40,7 +40,8 @@ export function paperControls(query:URLSearchParams,signal:AbortSignal,apply:(pa
   const requested=query.get('paper')
   let selected:keyof typeof papers=requested==='cover'||requested==='white'||requested==='dark'||requested==='gray'?requested:query.get('dark')==='1'?'dark':'gray'
   const options=panel.querySelectorAll<HTMLButtonElement>('button[data-paper]')
-  const current:Paper=selected==='cover'?{...papers.cover}:{
+  // Three views starts with the film's lighting and grade, then takes live edits.
+  const current:Paper=selected==='cover'||query.get('layout')==='study'?{...papers.cover,...papers[selected]}:{
     ...papers[selected],simulationSpeed:1.5,shadows:80,fade:true,
     bottomY:-1,bottomOpacity:100,topY:2.8,topOpacity:0,
     terrain:true,speed:0,intensity:0,

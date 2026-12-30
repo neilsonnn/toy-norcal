@@ -229,6 +229,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       // A fixed gate keeps the portrait camera still through each handoff.
       // Give all three phases the same tighter framing, with room at the sides.
       baseZoom=phaseView?Math.min(fitWidth*.94,Math.min(h/framingData.width*.845,fitHeight*.98)*1.35*1.14):
+        rig?.study?Math.min(w/11.6,h/10.4):
         cover&&format==='hero'?w/coverPreset.frame.width:
         bookView()?Math.min(w/10.4,h/11.5):
         common ? Math.min(fitWidth*.845,fitHeight*.98)*1.35 : Math.min(fitWidth,fitHeight)*.929
@@ -255,17 +256,15 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     const box=framing(b,green&&!bookView()&&!comparison?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,!!common)
     // The wider film crop is expressed in world units and survives any resize.
     if(coverFrame)box.target.fromArray(coverPreset.frame.target)
+    // Keep a margin above the study's tallest trees and below its lowest step.
+    // All three panels keep one fixed scale and pivot across the cuts.
+    if(rig?.study)box.target.set(0,3.35,0)
     framingData=box
     controls.enableDamping=false
     controls.update()
     controls.target.copy(box.target)
     if(restore)camera.position.fromArray(coverPreset.frame.position)
     else camera.position.copy(box.from).multiplyScalar(127).add(box.target)
-    if(rig?.study){
-      // Leave room above the tallest pine without drifting between cuts.
-      camera.position.y+=.7
-      controls.target.y+=.7
-    }
     baseZoom=0
     resize()
     controls.update()
@@ -500,7 +499,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     // still query the new footprints on each preview frame.
     const fresh=!field||mode!==true&&family!==plantKey
     if(fresh){
-      field=siteField(lotOrigin!,planting,mode==='slope',regrowth!==undefined,common?.fixedTrees)
+      field=siteField(lotOrigin!,planting,mode==='slope',regrowth!==undefined,common?.fixedTrees,rig?.study?6.95:undefined)
       plantKey=family
     }
     const {garden,treeMask,plantMask,changed}=field!.sample(b,stones,common?1:clearing,regrowth,removal)

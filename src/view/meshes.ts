@@ -38,6 +38,9 @@ type Clearing=ReturnType<typeof clearing>
 export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:SiteAssets,grove:(placements:Placement[])=>Group,time:SiteClock,palette?:Palette,terrainAt?:(xz:Node)=>Node) {
   const finish=propMaterial(true)
   finish.fog=false
+  // Foundation stones follow the same height fade as the posts they carry.
+  // The same rock model can also appear as loose gravel in the yard.
+  const footingFinish=propMaterial(true)
   const sources=new Map<string,{geometry:BufferGeometry,size:Vector3}>()
   const transform=new Object3D()
   function source(name:string) {
@@ -53,7 +56,7 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
   }
   /** Keep instance buffers and shader bindings alive during edits. Only a
    * change of asset or excess capacity calls for another draw object. */
-  function objects() {
+  function objects(layer:'building'|'yard'='building') {
     const group=new Group()
     const batches=new Map<string,InstancedMesh>()
     const discard=(mesh:InstancedMesh)=>{
@@ -81,7 +84,8 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
           const capacity=Math.max(8,2**Math.ceil(Math.log2(items.length)))
           const g=geometry.clone()
           g.setAttribute('stoneTone',new InstancedBufferAttribute(new Float32Array(capacity).fill(1),1))
-          mesh=new InstancedMesh(g,finish,capacity)
+          const footing=layer==='building'&&'size' in items[0]
+          mesh=new InstancedMesh(g,footing?footingFinish:finish,capacity)
           mesh.name=name
           mesh.receiveShadow=mesh.castShadow=true
           group.add(mesh)
@@ -120,7 +124,7 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
    * trees. Refit their positions to the new grade without generating shaders.
    * Always use the original positions to avoid accumulating rounding error. */
   function plant(initial:Clearing,visible?:boolean[],coverVisible?:boolean[],scraps?:Mesh,cut?:readonly boolean[]) {
-    const rocks=objects()
+    const rocks=objects('yard')
     let stones=initial.stones
     rocks.update(stones)
     const trees=grove(initial.trees)
@@ -259,6 +263,7 @@ export function installers(models:Model[],kit:Map<string,BufferGeometry>,assets:
   }
   return {objects,plant,dispose(){
     finish.dispose()
+    footingFinish.dispose()
     for(const {geometry} of sources.values())geometry.dispose()
   }}
 }
