@@ -251,8 +251,10 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(!primary)return
     const coverFrame=cover&&format==='hero'
     const restore=coverFrame&&az===undefined&&el===undefined
-    az??=bookView()?12:views.Isometric[0]
-    el??=bookView()?7:views.Isometric[1]
+    // Match the Study recording when opening a fresh view or resetting the camera.
+    const [defaultAz,defaultEl]=rig?.study?[28.092413,15.739205]:bookView()?[12,7]:views.Isometric
+    az??=defaultAz
+    el??=defaultEl
     if(motion){motion.view(az,el);return}
     if(!b)return
     adjusting=true
