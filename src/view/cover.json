@@ -23,6 +23,5 @@
     "stoveRadius": 3.2
   },
   "lighting": "ao",
-  "monochrome": false,
-  "orbit": false
+  "monochrome": false
 }

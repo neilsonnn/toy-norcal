@@ -189,8 +189,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   let userView=false,userAction=false,adjusting=false
   let framingData:ReturnType<typeof framing>|undefined
   let baseZoom=0,dirty=2,raf=0,last=performance.now(),lastProbe=-Infinity
-  let playing=true,sleeping=false,green=true,orbitRate=0,simulationSpeed=1.5
-  const vertical=new Vector3(0,1,0)
+  let playing=true,sleeping=false,green=true,simulationSpeed=1.5
   let thumb:((canvas:HTMLCanvasElement)=>void)|undefined
   let clearTint:(()=>void)|undefined
   function emphasize(id:string){
@@ -253,8 +252,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(!b)return
     adjusting=true
     userView=false
-    // Keep the same centre and zoom when orbit is switched on mid-film.
-    const box=framing(b,green&&!bookView()&&!comparison?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,!!common||orbitRate!==0)
+    const box=framing(b,green&&!bookView()&&!comparison?yard?.trees:undefined,az*rad,el*rad,sunDir,common?.bounds,!!common)
     // The wider film crop is expressed in world units and survives any resize.
     if(coverFrame)box.target.fromArray(coverPreset.frame.target)
     framingData=box
@@ -369,10 +367,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(b.smoke.length)chimney.position.fromArray(b.smoke[0])
     if(fixedSite!==true)lighting()
     // Editing a room shouldn't move the camera relative to the site.
-    if(reset||!framingData){
-      if(timelapse&&orbitRate&&framingData)fitCurrent()
-      else fit()
-    }
+    if(reset||!framingData)fit()
     if(timelapse){
       const plan=timelapse
       const poseFor=sharedFilm?terrainPose(result.layout,result.solid.bearings):undefined
@@ -718,10 +713,6 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     // once before the first draw at this timestamp, including damping.
     if(!rig||rig.updatedAt!==now){
       if(rig)rig.updatedAt=now
-      if(dt&&age&&playing&&orbitRate&&!motion&&!userAction){
-        camera.position.sub(controls.target).applyAxisAngle(vertical,orbitRate*dt).add(controls.target)
-        draw()
-      }
       if(!direct.active())controls.update()
     }
     if(motion){if(dt)motion.tick(dt)}
@@ -801,11 +792,6 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     },
     thumbnail(callback:(el:HTMLCanvasElement)=>void){thumb=callback;draw()},
     play(v:boolean){playing=v;draw()},
-    spin(rpm:number){
-      const enable=!orbitRate&&!!rpm
-      orbitRate=rpm*Math.PI/30
-      if(enable&&age&&!motion&&!common)fitCurrent()
-    },
     get simulationSpeed(){return simulationSpeed},
     backdrop(settings:Paper,print=false,wire=false,studio=false,volumes=false,seams=false){
       showSeams=studio&&seams

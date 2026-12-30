@@ -15,7 +15,7 @@ const canvas=document.querySelector('canvas')!
 const status=document.querySelector('p')!
 const prev=document.querySelector<HTMLButtonElement>('#prev')!
 const next=document.querySelector<HTMLButtonElement>('#next')!
-const orbit=document.querySelector<HTMLButtonElement>('#orbit')!
+const sceneViews=document.querySelector<HTMLElement>('#sceneViews')!
 const caption=document.querySelector('#caption')!
 const palette=document.querySelector<HTMLButtonElement>('#palette')!
 const lights=document.querySelectorAll<HTMLButtonElement>('#paper [data-light]')
@@ -26,10 +26,7 @@ const hero=layout==='hero'
 // The public book shares the film's artwork but keeps manual house navigation.
 const book=layout==='book'&&query.get('rows')!=='3'
 const coverScenes=book||hero
-if(book){
-  document.body.classList.add('cover-index')
-  orbit.remove()
-}
+if(book)document.body.classList.add('cover-index')
 if(hero){
   document.title='Handmade Utopia — Cover framing'
   document.body.classList.add('hero')
@@ -104,7 +101,6 @@ const reel=program.map(doc=>{
 })
 
 const useCover=query.get('paper')==='cover'
-let orbiting=useCover?cover.orbit:false
 let monochrome=study?false:(useCover||phases)&&!query.has('bw')?cover.monochrome:query.get('bw')!=='0'
 let lighting:LightingMode=query.get('gi')==='1'?'gi':query.get('ao')==='0'?'off':'ao'
 let held=query.has('hold')?query.get('hold')!=='0':!film&&!column&&!stills
@@ -130,8 +126,6 @@ function show(index:number,build=false){
     url.searchParams.set('design',design)
     history.replaceState(history.state,'',url)
   }else caption.textContent=program[index].name
-  phasesLink.href='?layout=grid&phases=1&design='+(order[index]+1)
-  gridLink.href='?layout='+(grid?'square':'grid')+'&design='+(order[index]+1)
   if(!engines.length)return
   // Generate each house once. Each renderer owns its own mutable draw buffers.
   const model=sameHouse?generate(restored(reel[index].placed),true,!!reel[index].plan.clearSeconds):undefined
@@ -204,25 +198,34 @@ function navigate(dt:number){
   seek()
 }
 
-function updateOrbit(){
-  orbit.setAttribute('aria-pressed',String(orbiting))
-  engines.forEach(engine=>engine.spin(orbiting ? .5 : 0))
-}
-
 const {signal}=controller
-const phasesLink=document.querySelector<HTMLAnchorElement>('#phasesLink')!
-phasesLink.hidden=phases
-const gridLink=document.querySelector<HTMLAnchorElement>('#gridLink')!
-gridLink.textContent=grid?'Single cover ↗':'Four views ↗'
-const switchLayout=document.querySelector<HTMLAnchorElement>('#switchLayout')!
-switchLayout.href=film?'?layout=book':'?layout=film'
-switchLayout.textContent=film?'Book cover ↗':'Autoplay film ↗'
+function sceneKey(params:URLSearchParams){
+  const mode=params.get('layout')??'book'
+  if(mode==='grid'&&params.get('phases')==='1')return 'phases'
+  if(mode==='column'){
+    const variant=params.get('variant')
+    return variant==='outline'?'clean':variant??'overlay'
+  }
+  if(params.get('rows')==='3')return 'rows'
+  return params.get('view')??mode
+}
+const activeScene=sceneKey(query)
+for(const link of sceneViews.querySelectorAll('a')){
+  if(sceneKey(new URLSearchParams(link.search))===activeScene)link.setAttribute('aria-current','page')
+}
+// Carry the current house into other studies. Films always start in their original order.
+sceneViews.addEventListener('beforetoggle',event=>{
+  if(event.newState!=='open')return
+  for(const link of sceneViews.querySelectorAll<HTMLAnchorElement>('a[data-house]')){
+    const params=new URLSearchParams(link.search)
+    params.set('design',String(order[current]+1))
+    link.search=params.toString()
+  }
+},{signal})
 const recenter=document.querySelector<HTMLButtonElement>('#recenter')!
 recenter.hidden=!coverScenes
 recenter.addEventListener('click',()=>engines[0]?.recenter(),{signal})
 document.querySelector('#resetCamera')!.addEventListener('click',()=>{
-  orbiting=false
-  updateOrbit()
   engines.forEach(engine=>engine.fit())
 },{signal})
 const formatButtons=document.querySelectorAll<HTMLButtonElement>('#coverFormat [data-format]')
@@ -283,16 +286,14 @@ const updateTheme=paperControls(query,signal,(settings,print,wire,clay,definitio
 },()=>{
   monochrome=cover.monochrome
   lighting=cover.lighting as LightingMode
-  orbiting=cover.orbit
   updatePalette()
   updateLight()
-  updateOrbit()
 })
 prev.addEventListener('click',()=>step(-1),{signal})
 next.addEventListener('click',()=>step(1),{signal})
 document.addEventListener('visibilitychange',()=>{last=0},{signal})
 window.addEventListener('keydown',e=>{
-  if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target instanceof HTMLInputElement)return
+  if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target instanceof HTMLInputElement||sceneViews.matches(':popover-open'))return
   if(coverScenes&&e.code==='KeyR'){
     if(!e.repeat)recenter.click()
     return
@@ -305,10 +306,6 @@ window.addEventListener('keydown',e=>{
   if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return
   e.preventDefault()
   if(!e.repeat)step(e.key==='ArrowLeft'?-1:1)
-},{signal})
-orbit.addEventListener('click',()=>{
-  orbiting=!orbiting
-  updateOrbit()
 },{signal})
 palette.addEventListener('click',()=>{
   monochrome=!monochrome
@@ -369,7 +366,6 @@ async function start(){
   const rig=sameHouse||column||coverScenes?gridCamera(canvases[0],study ? .94 : columnVariant==='clean' ? .93 : 1,panel):undefined
   const scenes=canvases.filter(canvas=>canvas!==panel)
   engines=await Promise.all(scenes.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,phases?'phase':comparison?views[i]:undefined,rig)))
-  updateOrbit()
   updateTheme()
   updateFormat()
   updateText()

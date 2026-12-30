@@ -18,9 +18,10 @@ body {
   grid-template-columns: minmax(0,1fr);
 }
 main {position:relative}
-.stacked main {cursor:none;display:grid;grid-template-rows:repeat(3,minmax(0,1fr));grid-template-columns:minmax(0,1fr)}
-.stacked canvas {min-height:0;min-width:0;pointer-events:none}
-.stacked footer {display:none}
+.stacked main {cursor:grab;display:grid;grid-template-rows:repeat(3,minmax(0,1fr));grid-template-columns:minmax(0,1fr)}
+.stacked main:active {cursor:grabbing}
+.stacked canvas {min-height:0;min-width:0}
+.column canvas {pointer-events:none}
 .column main {width:min(100vw,56.25dvh);aspect-ratio:9/16;place-self:center;min-height:0}
 canvas {display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 canvas:active {cursor:grabbing}
@@ -35,8 +36,8 @@ button {
   min-height:44px;
   touch-action:manipulation;
 }
-button:focus-visible {outline:1px solid;outline-offset:-3px}
-#paper {
+button:focus-visible,#sceneViews a:focus-visible {outline:1px solid;outline-offset:-3px}
+#paper,#sceneViews {
   position:fixed;
   inset:auto max(14px,env(safe-area-inset-right)) calc(50px + max(12px,env(safe-area-inset-bottom))) auto;
   box-sizing:border-box;
@@ -49,6 +50,26 @@ button:focus-visible {outline:1px solid;outline-offset:-3px}
   background:var(--paper);
   color:var(--ink);
   font:inherit;
+}
+#sceneViews {
+  left:max(14px,env(safe-area-inset-left));
+  right:auto;
+  width:min(212px,calc(100vw - 28px));
+  overscroll-behavior:contain;
+}
+#sceneViews div {border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);margin-block:4px}
+#sceneViews span {display:block;padding:10px 0 3px;opacity:.68;font-size:10px}
+#sceneViews a {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  min-height:32px;
+  color:inherit;
+  text-decoration:none;
+}
+#sceneViews a[aria-current=page]::after {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+@media (pointer:coarse) {
+  #sceneViews a {min-height:44px}
 }
 .swatches {display:flex;justify-content:space-between;margin-bottom:6px}
 .swatches button {display:flex;align-items:center;gap:6px}
@@ -66,19 +87,19 @@ button:focus-visible {outline:1px solid;outline-offset:-3px}
 .lighting span {flex:1}
 .lighting button {width:40px}
 .options {justify-content:space-between}
-#phasesLink:not([hidden]),#gridLink {display:block;line-height:36px}
-#phasesLink,#gridLink,#switchLayout {color:inherit;text-decoration:none}
-#phasesLink:hover,#gridLink:hover,#switchLayout:hover {text-decoration:underline}
 .effect > button {display:flex;align-items:center;justify-content:space-between;width:100%;min-height:36px}
 .effect > div {padding-bottom:6px}
 .effect,.options {border-top:1px solid color-mix(in srgb,currentColor 18%,transparent)}
 #paper :is(.lighting,.options) button[aria-pressed=true] {text-decoration:underline;text-underline-offset:4px}
 footer {
-  position:relative;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  padding-inline:max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right));
   padding-bottom:max(12px,env(safe-area-inset-bottom));
 }
-nav {display:flex;align-items:center;justify-content:center}
-nav button {flex:0 0 44px;font-size:13px}
+footer nav {display:flex;align-items:center;min-width:0}
+footer nav button {flex:0 0 44px;font-size:13px}
 #caption {
   width:36ch;
   min-width:0;
@@ -87,25 +108,15 @@ nav button {flex:0 0 44px;font-size:13px}
   overflow:hidden;
   text-overflow:ellipsis;
 }
-.tools {
-  display:flex;
-  position:absolute;
-  top:0;
-  right:max(10px,env(safe-area-inset-right));
-}
-.tools button {display:grid;place-items:center;width:44px}
-.tools svg {padding:5px;border-radius:50%}
-#orbit[aria-pressed=true] svg,body:has(#paper:popover-open) #settings svg {
+.tools {display:flex;align-items:center}
+#sceneList,#settings {display:grid;place-items:center;width:44px;flex-shrink:0}
+footer svg {padding:5px;border-radius:50%}
+body:has(#sceneViews:popover-open) #sceneList svg,body:has(#paper:popover-open) #settings svg {
   background:var(--ink);
   color:var(--paper);
 }
 @media (hover:hover) {
-  button:hover {opacity:.64}
-}
-@media(max-width:540px) {
-  footer {display:flex;align-items:center;padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}
-  nav {flex:1;min-width:0}
-  .tools {position:static}
+  button:hover,#sceneViews a:hover {opacity:.64}
 }
 @media(max-height:500px) {
   footer {padding-bottom:env(safe-area-inset-bottom)}
@@ -119,9 +130,8 @@ canvas.definitions {position:absolute;pointer-events:none;z-index:1}
 .clay :is(#finishes label:has(input[type=color]),.lighting,#palette,.effect:has(#fade),.effect:has(#stove)) {display:none}
 :root.cover {--ink:#201d1e}
 .cover footer {color:#f0aa62;font-weight:600}
-.cover #paper {background:#a6927b;color:#201d1e;accent-color:#201d1e}
+.cover :is(#paper,#sceneViews) {background:#a6927b;color:#201d1e;accent-color:#201d1e}
 .cover #paper input {color-scheme:light}
-.cover .tools button[aria-pressed=true] svg {background:#201d1e;color:#f0aa62}
 .swatches {flex-wrap:wrap;column-gap:5px}
 .swatches button {gap:4px}
 .swatches button::before {width:10px;height:10px}
@@ -151,10 +161,10 @@ canvas.definitions {position:absolute;pointer-events:none;z-index:1}
 .cover.book main canvas {position:absolute;inset:0}
 .cover.book body.hero {grid-template-rows:minmax(0,1fr)}
 .cover.book body.hero main {width:min(100vw,calc(100dvh * 386 / 518))}
-.hero footer {display:block;position:fixed;right:max(10px,env(safe-area-inset-right));bottom:0;z-index:2}
-.hero footer .tools {position:static;align-items:center}
+:is(.hero,.stacked) footer {position:fixed;inset:auto 0 0;z-index:2;pointer-events:none}
+:is(.hero,.stacked) footer button {pointer-events:auto}
 .hero #caption {width:auto;font-size:12px;font-variant-numeric:tabular-nums}
-.hero nav,.hero #orbit {display:none}
+:is(.hero,.stacked) footer nav,.stacked .tools {display:none}
 
 body.comparison {background:var(--grid-gray)}
 .comparison canvas[data-view]:not([data-view="cover"]) {
