@@ -38,7 +38,8 @@ const study=layout==='study'
 const variant=column?query.get('variant'):null
 const columnVariant=variant==='outline'?'clean':variant==='clean'||variant==='sparse'||variant==='zenith'?variant:'overlay'
 const cabins=columnVariant==='clean'||columnVariant==='zenith'
-if(column||study)document.body.classList.add('column')
+if(column)document.body.classList.add('column')
+if(study)document.body.classList.add('study')
 const phases=layout==='phases'||(layout==='grid'&&query.get('phases')==='1')
 const phaseColumn=[
   {index:1,name:'Window framing'},
@@ -262,7 +263,7 @@ const treeButton=document.querySelector<HTMLButtonElement>('#trees')!
 const aoTreeButton=document.querySelector<HTMLButtonElement>('#aoTrees')!
 let trees=query.has('trees')?query.get('trees')!=='0':!study,aoTrees=query.get('aoTrees')==='1'
 function updateTrees(){
-  document.body.classList.toggle('tight-rows',cabins||(study&&!trees))
+  document.body.classList.toggle('tight-rows',cabins)
   for(const [button,on] of [[treeButton,trees],[aoTreeButton,aoTrees]] as const){
     button.setAttribute('aria-pressed',String(on))
     button.querySelector('span')!.textContent=on?'On':'Off'

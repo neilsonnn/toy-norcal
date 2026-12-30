@@ -36,11 +36,11 @@ import {anchors,type Anchors} from './anchors'
 import {directEditing} from './direct'
 import {drawVolumes,volumePanel,type Layer,type PlanOverlay} from './volumes'
 import { framing } from './framing'
+import { studyCameras, studyFrame } from './study'
 import { sequence, sunVector, type Sample } from './sequence'
 import { secondsPerDesign } from '../model/sequence'
 
 export const paper='#f7f7f5'
-const studyHeight=10.4
 export const views={
   Isometric:[36,27], Front:[0,5], Side:[90,5], Back:[180,5], Plan:[0,89.92],
 } as const
@@ -61,7 +61,9 @@ export type Player={
 export function gridCamera(primary:HTMLCanvasElement,frameScale=1,panel?:HTMLCanvasElement){
   const camera=new OrthographicCamera(-1,1,1,-1,.08,500)
   const controls=new OrbitControls(camera,primary.parentElement!)
-  return {primary,camera,controls,frameScale,updatedAt:-1,study:panel&&volumePanel(panel,camera)}
+  const study=panel&&studyCameras(camera)
+  const drawStudy=panel&&study&&volumePanel(panel,study.volumes)
+  return {primary,camera,controls,frameScale,updatedAt:-1,study,drawStudy}
 }
 export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(id:string)=>void=()=>{},orbit:()=>void=()=>{},stacked=false,comparison?:'cover'|'ao'|'volumes'|'normal'|'phase'|'frame'|'cabins',rig?:ReturnType<typeof gridCamera>) {
   const volumeView=comparison==='volumes'
@@ -97,6 +99,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   scene.fogNode=fog(paperColor.mul(paperWeight.div(fade.max(.00001))),fade)
   const primary=!rig||canvas===rig.primary
   const camera=rig?.camera??new OrthographicCamera(-1,1,1,-1,0.08,500)
+  const lens=primary&&rig?.study?rig.study.color:camera
   let cover=false,coverFoliage=1,textVisible=true,wireframe=false,clay=false
   let format='wide'
   let breakdown:ReturnType<typeof makeBreakdown>|undefined
@@ -221,7 +224,8 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(canvas.width!==Math.floor(w*devicePixelRatio)||canvas.height!==Math.floor(h*devicePixelRatio))renderer.setSize(w,h,false)
     title?.resize(w,h,format)
     if(!primary){draw();return}
-    if(rig)controls.rotateSpeed=canvas.parentElement!.clientHeight/h
+    const study=rig?.study&&studyFrame(w,h)
+    if(rig)controls.rotateSpeed=canvas.parentElement!.clientHeight/(study?.rowHeight??h)
     camera.left=-w/2;camera.right=w/2;camera.top=h/2;camera.bottom=-h/2
     if(framingData) {
       const ratio=baseZoom?camera.zoom/baseZoom:1
@@ -229,7 +233,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       // A fixed gate keeps the portrait camera still through each handoff.
       // Give all three phases the same tighter framing, with room at the sides.
       baseZoom=phaseView?Math.min(fitWidth*.94,Math.min(h/framingData.width*.845,fitHeight*.98)*1.35*1.14):
-        rig?.study?Math.min(w/11.6,h/studyHeight):
+        study?study.zoom:
         cover&&format==='hero'?w/coverPreset.frame.width:
         bookView()?Math.min(w/10.4,h/11.5):
         common ? Math.min(fitWidth*.845,fitHeight*.98)*1.35 : Math.min(fitWidth,fitHeight)*.929
@@ -355,13 +359,6 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     b=result
     burning=false
     solid=boards(b.solid,sharedFilm?siteMaterial:solidMaterial)
-    if(primary&&rig?.study&&solid){
-      // Reserve space for the roof, downhill steps and a narrow gap. Use the
-      // finished geometry once per cut so no spacing follows animated parts.
-      const pitch=solid.geometry.boundingBox!.max.y+1.55
-      const inset=clamp(1-pitch/studyHeight,0,.39)
-      canvas.parentElement!.style.setProperty('--row-inset',inset*100+'%')
-    }
     panes=frameOnly?undefined:boards(b.panes,paneMaterial,true)
     if(solid)house.add(solid)
     if(panes)house.add(panes)
@@ -651,7 +648,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     css.top=canvas.offsetTop+'px'
     css.width=canvas.clientWidth+'px'
     css.height=canvas.clientHeight+'px'
-    drawVolumes(definitions,camera,b,rooms?'Rooms':'Off',house.matrixWorld,lastLife,activePlan?.seed,showSeams,volumeView||planOverlay===true,planOverlay)
+    drawVolumes(definitions,lens,b,rooms?'Rooms':'Off',house.matrixWorld,lastLife,activePlan?.seed,showSeams,volumeView||planOverlay===true,planOverlay)
   }
   let inkVisible=false
   function tintFill(){
@@ -670,29 +667,30 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   }
   function drawScene(){
     if(clay||cover||lightMode!=='off'){
-      indirect??=makeGI(renderer,scene,camera,mobile||phaseView,paperColor,fade,paperWeight,comparison==='ao',!!title)
+      indirect??=makeGI(renderer,scene,lens,mobile||phaseView,paperColor,fade,paperWeight,comparison==='ao',!!title)
       indirect.render(clay?'ao':lightMode,cover,clay)
-    }else renderer.render(scene,camera)
+    }else renderer.render(scene,lens)
   }
   function render(now:number,force=false) {
+    if(primary&&rig?.study)rig.study.sync(solid?.geometry.boundingBox?.max.y??0,showTrees)
     const t=materials.elapsed.value
     materials.breeze.value=(motion?.current().sample.params.wind??design.lot.wind)*(2.65+0.53*Math.sin(t*0.93)+0.27*Math.sin(t*1.76))
     const flame=burning?.93+.065*Math.sin(t*5.1)+.043*Math.sin(t*11.43+Math.cos(t*4))+.036*Math.cos(t*19.2):0
     stoveLight.intensity=flame*2.6*stovePower
     ember.value=flame*Math.sqrt(stovePower)
     if(probe&&!clay&&(motion?.current().glazed??panes?.visible) && (force||lastProbe===-Infinity||showTrees&&now-lastProbe>(phaseView?125:mobile?80:40))){
-      probe?.capture(renderer,camera)
+      probe?.capture(renderer,lens)
       lastProbe=now
     }
     if(volumeView){
       breakdown??=makeBreakdown(undefined,true)
-      breakdown.render(scene,renderer.getPixelRatio(),()=>renderer.render(scene,camera))
+      breakdown.render(scene,renderer.getPixelRatio(),()=>renderer.render(scene,lens))
     }else if(clay||wireframe||planOverlay===true){
       breakdown??=makeBreakdown(comparison==='ao'?paperColor:undefined)
       breakdown.render(scene,renderer.getPixelRatio()*(planOverlay?1.5:1),drawScene,wireframe||planOverlay===true,clay)
     }else drawScene()
     drawDefinitions()
-    if(primary&&b)rig?.study?.(b,house.matrixWorld)
+    if(primary&&b)rig?.drawStudy?.(b,house.matrixWorld)
     if(tracing&&!motion&&b){
       const overlay=tracing.layer!=='Off'||direct.highlighted()
       if(overlay||inkVisible)drawVolumes(tracing.el,camera,b,tracing.layer)
