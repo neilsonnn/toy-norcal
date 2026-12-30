@@ -37,7 +37,7 @@ describe('three simultaneous lives',()=>{
       expect(stateAt(plan,columnFrame(plan,59/60,'sparse').time).removal).toBeGreaterThanOrEqual(.75)
     }
   })
-  it('holds the fallen roof and walls for two extra frames in all 24 cabins',()=>{
+  it('runs straight through collapse and ends on two cleared frames in all 24 cabins',()=>{
     const cabins=docs.slice(0,cleanCabins)
     expect(new Set(cabins).size).toBe(24)
     const n=60*columnSeconds.clean
@@ -47,20 +47,15 @@ describe('three simultaneous lives',()=>{
       const frames=Array.from({length:n},(_,i)=>columnFrame(plan,i/60,'clean'))
       expect(frames.some(f=>f.overlay)).toBe(false)
       const at=(i:number)=>stateAt(plan,frames[i].time)
-      const impact=frames.findIndex((_,i)=>at(i).removal===.5)
-      expect(impact).toBeGreaterThan(60)
-      expect([0,1,2,3].map(i=>at(impact+i).removal)).toEqual([.5,.5,.5,.625])
-      // Apart from the inserted beat, retain every original sample, including cleanup.
-      frames.forEach((frame,i)=>{
-        if(i===impact||i===impact+1)return
-        const original=i<impact?i:i-2
-        const source=original<60?original:60+2*(original-60)
+      // Keep all 90 original samples, including the fall and the last footings.
+      frames.slice(0,90).forEach((frame,i)=>{
+        const source=i<60?i:60+2*(i-60)
         expect(frame.time).toBeCloseTo(columnFrame(plan,source/120).time,9)
       })
       expect(at(0).rooms[0].built).toBeGreaterThanOrEqual(buildAt.Footings)
       expect(at(11).rooms[0].built).toBeGreaterThan(at(0).rooms[0].built)
       expect(at(60).rooms.every(r=>r.built===1)).toBe(true)
-      expect(at(n-1).removal).toBeGreaterThanOrEqual(.75)
+      expect([87,88,89,90,91].map(i=>at(i).removal)).toEqual([.5,.625,.75,1,1])
     }
   })
   it('keeps support envelopes tied to the actual room on the three-view sheet',()=>{

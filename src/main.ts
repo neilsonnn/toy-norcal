@@ -339,9 +339,11 @@ function tick(now:number){
     last=now
   }else if(!document.hidden&&!held&&speed>0){
     const {plan}=reel[current]
-    // Column cuts run on the presentation clock. Wind continues at the chosen simulation speed.
+    // Timed edits were authored at 1.5×. Scale each delta so changing speed
+    // mid-build keeps the current pose and the original pace at the default.
     const duration=hero?1.5:study?1:column?columnSeconds[columnVariant]:plan.duration
-    if(last)elapsed+=(now-last)*.001*(column||stills?1:speed)
+    const rate=column||stills?speed/1.5:speed
+    if(last)elapsed+=(now-last)*.001*rate
     last=now
     if(elapsed>=duration){
       // Preserve fractional frames at the cut, even on slow devices.

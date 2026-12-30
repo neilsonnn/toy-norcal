@@ -26,8 +26,9 @@ export function columnGrove(row:number,seed:number,variant:ColumnVariant='overla
 
 // Keep the opening second of the original two-second cut intact.
 // Play the remaining weathering, fall and clearing in half the time.
-const cleanLead=1,cleanFall=.5,collapsedHold=2/60
-export const columnSeconds={overlay:1,sparse:1,clean:cleanLead+cleanFall+collapsedHold}
+// After the last footings disappear, leave two frames of clear ground at 60 fps.
+const cleanLead=1,cleanFall=.5,clearedSite=2/60
+export const columnSeconds={overlay:1,sparse:1,clean:cleanLead+cleanFall+clearedSite}
 export const cleanCabins=24
 export const overlaySeconds=.2
 export function columnFrame(plan:Plan,seconds:number,variant:ColumnVariant='overlay'){
@@ -35,14 +36,6 @@ export function columnFrame(plan:Plan,seconds:number,variant:ColumnVariant='over
   const start=variant==='sparse'?overlaySeconds:0
   const root=plan.rooms[0]
   const footing=lerp(root.start,root.end,buildAt.Footings+.001)
-  if(variant==='clean'){
-    // At half clearance the walls have landed and the roof is still in the pile.
-    // Pause only the building clock for one extra construction beat.
-    const rubble=plan.clearAt+plan.clearSeconds*.5
-    const middle=lerp(footing,plan.duration,.5)
-    const impact=cleanLead+cleanFall*(rubble-middle)/(plan.duration-middle)
-    seconds-=clamp(seconds-impact,0,collapsedHold)
-  }
   const progress=variant==='clean'
     ? .5*(Math.min(seconds/cleanLead,1)+Math.max(0,seconds-cleanLead)/cleanFall)
     : (seconds-start)/(columnSeconds[variant]-start)
