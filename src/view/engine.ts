@@ -40,6 +40,7 @@ import { sequence, sunVector, type Sample } from './sequence'
 import { secondsPerDesign } from '../model/sequence'
 
 export const paper='#f7f7f5'
+const studyHeight=10.4
 export const views={
   Isometric:[36,27], Front:[0,5], Side:[90,5], Back:[180,5], Plan:[0,89.92],
 } as const
@@ -62,7 +63,7 @@ export function gridCamera(primary:HTMLCanvasElement,frameScale=1,panel?:HTMLCan
   const controls=new OrbitControls(camera,primary.parentElement!)
   return {primary,camera,controls,frameScale,updatedAt:-1,study:panel&&volumePanel(panel,camera)}
 }
-export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(id:string)=>void=()=>{},orbit:()=>void=()=>{},stacked=false,comparison?:'cover'|'ao'|'volumes'|'normal'|'phase'|'frame',rig?:ReturnType<typeof gridCamera>) {
+export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(id:string)=>void=()=>{},orbit:()=>void=()=>{},stacked=false,comparison?:'cover'|'ao'|'volumes'|'normal'|'phase'|'frame'|'cabins',rig?:ReturnType<typeof gridCamera>) {
   const volumeView=comparison==='volumes'
   const frameOnly=comparison==='frame'
   const phaseView=frameOnly||comparison==='phase'
@@ -82,7 +83,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
   // The ramp follows the deformed geometry in world space. Only the main
   // scene receives it, so reflected trees aren't tinted a second time.
   const paperColor=uniform(background)
-  const title=phaseView||clearPanel?undefined:masthead(paperColor)
+  const title=phaseView||(clearPanel&&comparison!=='cabins')?undefined:masthead(paperColor)
   if(title){
     title.mesh.visible=false
     scene.add(title.mesh)
@@ -229,7 +230,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
       // A fixed gate keeps the portrait camera still through each handoff.
       // Give all three phases the same tighter framing, with room at the sides.
       baseZoom=phaseView?Math.min(fitWidth*.94,Math.min(h/framingData.width*.845,fitHeight*.98)*1.35*1.14):
-        rig?.study?Math.min(w/11.6,h/10.4):
+        rig?.study?Math.min(w/11.6,h/studyHeight):
         cover&&format==='hero'?w/coverPreset.frame.width:
         bookView()?Math.min(w/10.4,h/11.5):
         common ? Math.min(fitWidth*.845,fitHeight*.98)*1.35 : Math.min(fitWidth,fitHeight)*.929
@@ -258,7 +259,7 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     if(coverFrame)box.target.fromArray(coverPreset.frame.target)
     // Keep a margin above the study's tallest trees and below its lowest step.
     // All three panels keep one fixed scale and pivot across the cuts.
-    if(rig?.study)box.target.set(0,3.35,0)
+    if(rig?.study)box.target.set(0,showTrees?3.35:3,0)
     framingData=box
     controls.enableDamping=false
     controls.update()
@@ -355,6 +356,13 @@ export async function studio(canvas:HTMLCanvasElement,signal:AbortSignal,pick:(i
     b=result
     burning=false
     solid=boards(b.solid,sharedFilm?siteMaterial:solidMaterial)
+    if(primary&&rig?.study&&solid){
+      // Reserve space for the roof, downhill steps and a narrow gap. Use the
+      // finished geometry once per cut so no spacing follows animated parts.
+      const pitch=solid.geometry.boundingBox!.max.y+1.55
+      const inset=clamp(1-pitch/studyHeight,0,.39)
+      canvas.parentElement!.style.setProperty('--row-inset',inset*100+'%')
+    }
     panes=frameOnly?undefined:boards(b.panes,paneMaterial,true)
     if(solid)house.add(solid)
     if(panes)house.add(panes)

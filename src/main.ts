@@ -37,6 +37,7 @@ const column=layout==='column'
 const study=layout==='study'
 const variant=column?query.get('variant'):null
 const columnVariant=variant==='outline'||variant==='clean'?'clean':variant==='sparse'?'sparse':'overlay'
+const cabins=columnVariant==='clean'
 if(column||study)document.body.classList.add('column')
 const phases=layout==='phases'||(layout==='grid'&&query.get('phases')==='1')
 const phaseColumn=[
@@ -73,7 +74,7 @@ const canvases=Array.from({length:rows},(_,row)=>{
 })
 if(rows>1&&(!sameHouse||study))document.body.classList.add('stacked')
 const initial=Number(query.get('design'))-1
-const order=coverScenes?coverOrder:study?filmOrder.slice(0,10):columnVariant==='clean'?filmOrder.slice(0,cleanCabins):filmOrder
+const order=coverScenes?coverOrder:study?filmOrder.slice(0,10):cabins?filmOrder.slice(0,cleanCabins):filmOrder
 let current=Math.max(0,order.indexOf(initial))
 const controller=new AbortController()
 const program=order.map(id=>library[id])
@@ -259,8 +260,9 @@ textButton.addEventListener('click',()=>{showText=!showText;updateText()},{signa
 updateText()
 const treeButton=document.querySelector<HTMLButtonElement>('#trees')!
 const aoTreeButton=document.querySelector<HTMLButtonElement>('#aoTrees')!
-let trees=query.get('trees')!=='0',aoTrees=query.get('aoTrees')==='1'
+let trees=query.has('trees')?query.get('trees')!=='0':!study,aoTrees=query.get('aoTrees')==='1'
 function updateTrees(){
+  document.body.classList.toggle('tight-rows',cabins||(study&&!trees))
   for(const [button,on] of [[treeButton,trees],[aoTreeButton,aoTrees]] as const){
     button.setAttribute('aria-pressed',String(on))
     button.querySelector('span')!.textContent=on?'On':'Off'
@@ -363,9 +365,9 @@ async function start(){
   if(grid)gridLettering=(await import('./view/masthead')).gridLettering
   // The third panel is projected directly from the color view's building and camera.
   const panel=study?canvases[2]:undefined
-  const rig=sameHouse||column||coverScenes?gridCamera(canvases[0],columnVariant==='clean' ? .93 : 1,panel):undefined
+  const rig=sameHouse||column||coverScenes?gridCamera(canvases[0],cabins ? .93 : 1,panel):undefined
   const scenes=canvases.filter(canvas=>canvas!==panel)
-  engines=await Promise.all(scenes.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,phases?'phase':comparison?views[i]:undefined,rig)))
+  engines=await Promise.all(scenes.map((view,i)=>studio(view,signal,undefined,undefined,rows>1,phases?'phase':cabins?'cabins':comparison?views[i]:undefined,rig)))
   updateTheme()
   updateFormat()
   updateText()
