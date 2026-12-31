@@ -288,7 +288,7 @@ function show(index:number,build=false,offset=0){
     timeline.setAttribute('aria-label','Structure')
     if(!batchCycle)timeline.removeAttribute('aria-valuetext')
     batchPicker.value=batchCycle?(playFavorites?'favorites':playLong?'long':'all'):playFavorites?'shapes':String(current)
-    caption.textContent=group.name+' · '+group.ids.join(' / ')
+    caption.textContent=group.name
     const url=new URL(location.href)
     if(batchCycle)url.searchParams.delete('cycle')
     else url.searchParams.set('cycle','0')

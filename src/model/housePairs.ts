@@ -48,13 +48,13 @@ type Run={name:string;ids:number[];match?:Record<number,number[]>}
 export const longRuns:Run[]=[
   {name:'Ridge line',ids:[45,7,8,14,52]},
   {name:'Water towers',ids:[32,5,33],match:{33:[0,2,1]}},
+  {name:'Peaked roofs',ids:[12,18,58,46]},
+  {name:'Porch light',ids:[26,56,23,2],match:{2:[0,2]}},
+  {name:'Double sheds',ids:[23,26,21,27,44]},
   {name:'Dome workshop',ids:[47,53,40]},
   {name:'Dairy yard',ids:[17,37,43,20,34]},
   {name:'Folded lanterns',ids:[35,51,4,50]},
-  {name:'Peaked roofs',ids:[12,18,58,46]},
-  {name:'Double sheds',ids:[23,26,21,27,44]},
   {name:'Crossing ridges',ids:[22,48,30],match:{30:[0,2]}},
-  {name:'Porch light',ids:[26,56,23,2],match:{2:[0,2]}},
 ]
 export const studies=[...pairs,...batches,...longRuns]
 export const longStart=studies.length-longRuns.length

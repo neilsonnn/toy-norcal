@@ -61,6 +61,24 @@ it('keeps a single roof outlet when a moving stove changes walls or rooms',()=>{
   }
 },15000)
 
+it('brings the glazed gable along even when the room and seed change',()=>{
+  const pass=makeStudy(longStart,house)
+  const garden=house(52)
+  for(const phase of [.92,.97,1]){
+    const d=pass.sample(phase*pass.seconds,true)
+    const r=d.parts[0]
+    expect(d.seed).not.toBe(garden.seed)
+    expect(r.id).not.toBe(garden.parts[0].id)
+    expect(r.other.front?.window).toBe('greenhouse')
+    const houseWithGlass=generate(d,'moving')
+    const bare=structuredClone(d)
+    bare.parts[0].other.front!.window='none'
+    const frame=generate(bare,'moving')
+    expect(houseWithGlass.panes.count-frame.panes.count).toBeGreaterThanOrEqual(4*6)
+    expect(houseWithGlass.panes.position.every(Number.isFinite)).toBe(true)
+  }
+})
+
 it('slides the breakfast wings into the central monitor and closes a moving door',()=>{
   const loop=study(55)
   const start=loop.sample(0),middle=loop.sample(pairSeconds*.45)
